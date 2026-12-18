@@ -3,6 +3,9 @@ dist
 dist-ssr
 *.local
 .DS_Store
+.env
+.env.*
 public/font
 public/soundfont
 scores/*.atex
+.gitignore
