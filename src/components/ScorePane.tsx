@@ -19,9 +19,11 @@ import { beatKeyFromModel, noteKeyFromModel } from '../engine/alphatexSync';
 import {
   applyHandMuteState,
   auditionMidiNotes,
+  auditionPianoPhrase,
   patchMidiFileForDualHand,
   unlockAudioOutput,
 } from '../engine/handAudio';
+import { prepareSoundFontForAlphaTab } from '../engine/soundfontCompat';
 
 export interface ScorePaneHandle {
   playPause: () => void;
@@ -30,6 +32,8 @@ export interface ScorePaneHandle {
   stop: () => void;
   seekToTick: (tick: number) => void;
   auditionPitches: (midiKeys: number[], durationMs?: number) => void;
+  auditionPiano: () => void;
+  loadSoundFont: (bytes: Uint8Array | null) => Promise<void>;
   unlockAudio: () => void;
 }
 
@@ -584,6 +588,78 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       auditionPitches(midiKeys: number[], durationMs?: number) {
         maybeShowIosHint();
         auditionMidiNotes(apiRef.current, midiKeys, durationMs);
+      },
+      auditionPiano() {
+        maybeShowIosHint();
+        auditionPianoPhrase(apiRef.current);
+      },
+      loadSoundFont(bytes: Uint8Array | null): Promise<void> {
+        const api = apiRef.current;
+        const player = api?.player;
+        if (!api || !player) {
+          return Promise.reject(new Error('播放器尚未初始化'));
+        }
+
+        const baseUrl = import.meta.env.BASE_URL || './';
+        const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+
+        let preparedBytes: Uint8Array | null = null;
+        if (bytes) {
+          preparedBytes = prepareSoundFontForAlphaTab(bytes).bytes;
+        }
+
+        setSfLoading(true);
+        return new Promise<void>((resolve, reject) => {
+          let settled = false;
+          let offLoaded: (() => void) | null = null;
+          let offReady: (() => void) | null = null;
+          let offFailed: (() => void) | null = null;
+
+          const cleanup = () => {
+            window.clearTimeout(timer);
+            offLoaded?.();
+            offReady?.();
+            offFailed?.();
+          };
+
+          const finishOk = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            setSfLoading(false);
+            resolve();
+          };
+
+          const finishErr = (err: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            setSfLoading(false);
+            reject(err instanceof Error ? err : new Error(String(err || '音源加载失败')));
+          };
+
+          const timer = window.setTimeout(() => {
+            finishErr(new Error('音源解码超时，请换用体积更小的 .sf2 / .sf3 音源'));
+          }, 30000);
+
+          // When MIDI is already loaded, wait for readyForPlayback (which fires right after preset/Vorbis decode)
+          if (api.score) {
+            offReady = player.readyForPlayback.on(finishOk);
+          } else {
+            offLoaded = player.soundFontLoaded.on(finishOk);
+          }
+          offFailed = player.soundFontLoadFailed.on((err) => finishErr(err));
+
+          try {
+            if (preparedBytes) {
+              api.loadSoundFont(preparedBytes, false);
+            } else {
+              api.loadSoundFont(`${normalizedBase}soundfont/sonivox.sf2`, false);
+            }
+          } catch (err) {
+            finishErr(err);
+          }
+        });
       },
       unlockAudio() {
         unlockAudioOutput(apiRef.current);

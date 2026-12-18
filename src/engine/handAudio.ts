@@ -366,3 +366,44 @@ export function auditionMidiNotes(
     console.warn('[handAudio] playOneTimeMidiFile failed:', err);
   }
 }
+
+/**
+ * Plays a short rolling C-major grand piano chord (bass + mid + treble)
+ * so users can immediately audition timbre after switching SoundFonts.
+ */
+export function auditionPianoPhrase(api: alphaTab.AlphaTabApi | null): void {
+  const player = api?.player;
+  if (!player || !api?.isReadyForPlayback) return;
+
+  unlockAudioOutput(api);
+
+  const midi = new alphaTab.midi.MidiFile();
+  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi);
+  const program = api.score?.tracks[0]?.playbackInfo?.program ?? 0;
+
+  handler.addTempo(0, 120);
+  handler.addProgramChange(0, 0, 0, program);
+  handler.addControlChange(0, 0, 0, 7, 127);
+  handler.addControlChange(0, 0, 0, 11, 127);
+
+  // Rolling grand piano chord: C3 -> G3 -> C4 -> E4 -> G4 -> C5 (medium-strong velocity)
+  const notes: Array<{ key: number; tick: number; dur: number; vel: number }> = [
+    { key: 48, tick: 0, dur: 1920, vel: 88 },
+    { key: 55, tick: 90, dur: 1830, vel: 82 },
+    { key: 60, tick: 180, dur: 1740, vel: 90 },
+    { key: 64, tick: 270, dur: 1650, vel: 94 },
+    { key: 67, tick: 360, dur: 1560, vel: 96 },
+    { key: 72, tick: 460, dur: 1460, vel: 102 },
+  ];
+
+  for (const n of notes) {
+    handler.addNote(0, n.tick, n.dur, n.key, n.vel, 0);
+  }
+  handler.finishTrack(0, 2160);
+
+  try {
+    player.playOneTimeMidiFile(midi);
+  } catch (err) {
+    console.warn('[handAudio] auditionPianoPhrase failed:', err);
+  }
+}

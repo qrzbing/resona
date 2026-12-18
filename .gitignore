@@ -9,3 +9,4 @@ public/font
 public/soundfont
 scores/*.atex
 .gitignore
+/.wrangler/

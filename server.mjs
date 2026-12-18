@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleSoundFontProxy } from './soundfontProxy.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
@@ -52,12 +53,20 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  let parsedUrl;
   let pathname;
   try {
-    pathname = decodeURIComponent(new URL(req.url, `http://${HOST}:${PORT}`).pathname);
+    parsedUrl = new URL(req.url, `http://${HOST}:${PORT}`);
+    pathname = decodeURIComponent(parsedUrl.pathname);
   } catch {
     res.writeHead(400);
     res.end('Bad Request');
+    return;
+  }
+
+  // Whitelisted streaming proxy for curated open-source SoundFonts (avoids browser CORS issues without bundling files)
+  if (pathname === '/api/soundfont-proxy') {
+    handleSoundFontProxy(req, res);
     return;
   }
 

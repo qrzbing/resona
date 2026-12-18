@@ -1,4 +1,4 @@
-import { BookOpen, Edit3, Eye, FileText, Library, Moon, Sun } from 'lucide-react';
+import { AudioWaveform, BookOpen, Edit3, Eye, FileText, Library, Moon, Sun } from 'lucide-react';
 import type { EditorMode, ThemeMode } from '../types';
 
 interface TopBarProps {
@@ -6,7 +6,10 @@ interface TopBarProps {
   editorMode: EditorMode;
   theme: ThemeMode;
   hasNotes: boolean;
+  hasCustomSoundFont: boolean;
+  activeSoundFontName: string;
   onOpenLibrary: () => void;
+  onOpenSoundFonts: () => void;
   onOpenNotes: () => void;
   onToggleEditorMode: () => void;
   onToggleTheme: () => void;
@@ -17,7 +20,10 @@ export function TopBar({
   editorMode,
   theme,
   hasNotes,
+  hasCustomSoundFont,
+  activeSoundFontName,
   onOpenLibrary,
+  onOpenSoundFonts,
   onOpenNotes,
   onToggleEditorMode,
   onToggleTheme,
@@ -35,6 +41,16 @@ export function TopBar({
       </button>
 
       <div className="top-actions">
+        <button
+          type="button"
+          className={`top-icon-btn ${hasCustomSoundFont ? 'has-dot' : ''}`}
+          onClick={onOpenSoundFonts}
+          title={`钢琴音色：${activeSoundFontName}（点击下载/切换或导入本地 .sf2/.sf3）`}
+          aria-label="钢琴音色与音源管理"
+        >
+          <AudioWaveform size={17} />
+        </button>
+
         <button
           type="button"
           className={`top-icon-btn ${hasNotes ? 'has-dot' : ''}`}

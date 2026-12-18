@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { BackupPayload, ScoreRecord, UserPrefs } from '../types';
+import type { BackupPayload, ScoreRecord, SoundFontMeta, UserPrefs } from '../types';
 import { PRESET_SCORES } from './presets';
+import { BUILTIN_SOUNDFONT_ID } from './soundfontCatalog';
 
 interface PianoBoardDB extends DBSchema {
   scores: {
@@ -12,10 +13,18 @@ interface PianoBoardDB extends DBSchema {
     key: string;
     value: unknown;
   };
+  soundfontMeta: {
+    key: string;
+    value: SoundFontMeta;
+  };
+  soundfontBlobs: {
+    key: string;
+    value: ArrayBuffer;
+  };
 }
 
 const DB_NAME = 'piano-board-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const PREFS_KEY = 'user-prefs';
 const SEEDED_KEY = 'presets-seeded-v1';
 const SEEDED_PRESET_IDS_KEY = 'seeded-preset-ids-v2';
@@ -36,6 +45,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   masterVolume: 1,
   activeScoreId: PRESET_SCORES[0]?.id ?? null,
   tempoRate: 1,
+  activeSoundFontId: BUILTIN_SOUNDFONT_ID,
   iosMuteHintDismissed: false,
 };
 
@@ -43,6 +53,8 @@ let dbPromise: Promise<IDBPDatabase<PianoBoardDB>> | null = null;
 let useFallbackStorage = false;
 let memoryScores: ScoreRecord[] = [...PRESET_SCORES];
 let memoryPrefs: UserPrefs = { ...DEFAULT_PREFS };
+const memorySoundFontMeta = new Map<string, SoundFontMeta>();
+const memorySoundFontBlobs = new Map<string, ArrayBuffer>();
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -129,6 +141,12 @@ async function getDb(): Promise<IDBPDatabase<PianoBoardDB> | null> {
           }
           if (!db.objectStoreNames.contains('meta')) {
             db.createObjectStore('meta');
+          }
+          if (!db.objectStoreNames.contains('soundfontMeta')) {
+            db.createObjectStore('soundfontMeta', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('soundfontBlobs')) {
+            db.createObjectStore('soundfontBlobs');
           }
         },
       }),
@@ -417,4 +435,54 @@ export function generateScoreId(): string {
     return `score-${crypto.randomUUID()}`;
   }
   return `score-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function generateSoundFontId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sf-${crypto.randomUUID()}`;
+  }
+  return `sf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function listSoundFontMetas(): Promise<SoundFontMeta[]> {
+  const db = await getDb();
+  if (!db) {
+    return Array.from(memorySoundFontMeta.values()).sort((a, b) => b.addedAt - a.addedAt);
+  }
+  const list = await db.getAll('soundfontMeta');
+  return list.sort((a, b) => b.addedAt - a.addedAt);
+}
+
+export async function saveSoundFont(meta: SoundFontMeta, data: ArrayBuffer): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    memorySoundFontMeta.set(meta.id, meta);
+    memorySoundFontBlobs.set(meta.id, data);
+    return;
+  }
+  const tx = db.transaction(['soundfontMeta', 'soundfontBlobs'], 'readwrite');
+  await tx.objectStore('soundfontMeta').put(meta);
+  await tx.objectStore('soundfontBlobs').put(data, meta.id);
+  await tx.done;
+}
+
+export async function getSoundFontData(id: string): Promise<ArrayBuffer | null> {
+  const db = await getDb();
+  if (!db) {
+    return memorySoundFontBlobs.get(id) ?? null;
+  }
+  return (await db.get('soundfontBlobs', id)) ?? null;
+}
+
+export async function deleteSoundFont(id: string): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    memorySoundFontMeta.delete(id);
+    memorySoundFontBlobs.delete(id);
+    return;
+  }
+  const tx = db.transaction(['soundfontMeta', 'soundfontBlobs'], 'readwrite');
+  await tx.objectStore('soundfontMeta').delete(id);
+  await tx.objectStore('soundfontBlobs').delete(id);
+  await tx.done;
 }

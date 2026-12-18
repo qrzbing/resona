@@ -1,13 +1,26 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { alphaTab } from '@coderline/alphatab-vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { handleSoundFontProxy } from './soundfontProxy.mjs';
+
+function soundfontDevProxy(): Plugin {
+  return {
+    name: 'soundfont-dev-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/soundfont-proxy', (req, res) => {
+        handleSoundFontProxy(req, res);
+      });
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
   plugins: [
     react(),
     alphaTab(),
+    soundfontDevProxy(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192.png', 'pwa-512.png'],
@@ -45,6 +58,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,woff,otf,ttf,sf2}'],
         globIgnores: ['**/sonivox.sf3'],
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/^\/api\//],
       },
     }),
   ],

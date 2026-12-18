@@ -1,0 +1,120 @@
+[
+  {
+    "id": "musescore-general",
+    "name": "MuseScore 3 原版钢琴",
+    "shortName": "MuseScore 3",
+    "fileName": "MuseScore_General.sf3",
+    "format": "sf3",
+    "sizeBytes": 39900972,
+    "license": "MIT",
+    "style": "还原 MuseScore 3",
+    "recommended": true,
+    "description": "MuseScore 3.3.0 官方默认音源，三层力度立体声采样，与 B 站 MuseScore 3 扒谱视频听感最接近。",
+    "downloadUrl": "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3",
+    "mirrorUrls": [
+      "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3"
+    ],
+    "sourceLabel": "OSUOSL 官方镜像（大陆可直连）",
+    "directCors": false
+  },
+  {
+    "id": "ms-basic",
+    "name": "MuseScore 4 默认钢琴 (MS Basic)",
+    "shortName": "MS Basic",
+    "fileName": "MS Basic.sf3",
+    "format": "sf3",
+    "sizeBytes": 51278610,
+    "license": "MIT",
+    "style": "MuseScore 4 均衡",
+    "recommended": false,
+    "description": "MuseScore 4 官方默认基础音源，音色均衡细腻、自然延音平滑，强弱过渡舒服。",
+    "downloadUrl": "https://hk.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+    "mirrorUrls": [
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3"
+    ],
+    "corsMirrorUrls": [
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3",
+      "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3"
+    ],
+    "sourceLabel": "大陆加速镜像优先 · MuseScore",
+    "directCors": true
+  },
+  {
+    "id": "fluid-r3-mono",
+    "name": "FluidR3 经典轻量钢琴",
+    "shortName": "FluidR3",
+    "fileName": "FluidR3Mono_GM.sf3",
+    "format": "sf3",
+    "sizeBytes": 23712790,
+    "license": "MIT",
+    "style": "轻量快速",
+    "recommended": false,
+    "description": "经典 MuseScore 开源音源，体积更小、移动端下载和加载更快，起音干脆明亮。",
+    "downloadUrl": "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+    "mirrorUrls": [
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3"
+    ],
+    "corsMirrorUrls": [
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3",
+      "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3"
+    ],
+    "sourceLabel": "大陆加速镜像优先 · MuseScore",
+    "directCors": true
+  },
+  {
+    "id": "abbey-steinway-d",
+    "name": "施坦威 D 音乐会大三角",
+    "shortName": "Steinway D",
+    "fileName": "Abbey-Steinway-D-v1.9.sf2",
+    "format": "sf2",
+    "sizeBytes": 40243712,
+    "license": "Free / CC",
+    "style": "纯钢琴·厚重温润",
+    "recommended": false,
+    "description": "全文件专注施坦威 D 音乐会大三角采样（无其他乐器），低音深沉、高音温润、泛音丰富。",
+    "downloadUrl": "https://hf-mirror.com/datasets/projectlosangeles/soundfonts4u/resolve/main/Abbey-Steinway-D-v1.9.sf2",
+    "mirrorUrls": [
+      "https://hf-mirror.com/datasets/projectlosangeles/soundfonts4u/resolve/main/Abbey-Steinway-D-v1.9.sf2",
+      "https://huggingface.co/datasets/projectlosangeles/soundfonts4u/resolve/main/Abbey-Steinway-D-v1.9.sf2"
+    ],
+    "sourceLabel": "HF-Mirror 国内镜像优先 · SoundFonts4U",
+    "directCors": false
+  },
+  {
+    "id": "generaluser-gs",
+    "name": "GeneralUser GS 清亮钢琴",
+    "shortName": "GeneralUser",
+    "fileName": "GeneralUser-GS.sf2",
+    "format": "sf2",
+    "sizeBytes": 32319396,
+    "license": "Free / Open",
+    "style": "清亮颗粒感",
+    "recommended": false,
+    "description": "S. Christian Collins 经典调音（v2），颗粒感明晰、起音利落，适合节奏鲜明的快速华彩段落。",
+    "downloadUrl": "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+    "mirrorUrls": [
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2"
+    ],
+    "corsMirrorUrls": [
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://hk.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2"
+    ],
+    "sourceLabel": "大陆加速镜像优先 · GeneralUser GS",
+    "directCors": true
+  }
+]

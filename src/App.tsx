@@ -8,6 +8,8 @@ import type {
   FollowHandMode,
   LoopRange,
   ScoreRecord,
+  SoundFontCatalogItem,
+  SoundFontMeta,
   SyncIndex,
   UserPrefs,
 } from './types';
@@ -15,14 +17,24 @@ import {
   DEFAULT_PREFS,
   createBackupPayload,
   deleteScore,
+  deleteSoundFont,
   generateScoreId,
+  generateSoundFontId,
+  getSoundFontData,
   importBackupPayload,
   initLibrary,
+  listSoundFontMetas,
   restorePresets,
   savePrefs,
   saveScore,
+  saveSoundFont,
 } from './data/db';
 import { BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
+import {
+  BUILTIN_SOUNDFONT,
+  BUILTIN_SOUNDFONT_ID,
+  findCatalogItem,
+} from './data/soundfontCatalog';
 import {
   findCompanionBeats,
   findSyncAtOffset,
@@ -33,6 +45,7 @@ import {
   triggerFileDownload,
   type ParsedImportCandidate,
 } from './engine/markdownCodec';
+import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
 import { TopBar } from './components/TopBar';
 import { ScorePane, type ScorePaneHandle } from './components/ScorePane';
 import { SyncBar } from './components/SyncBar';
@@ -41,6 +54,7 @@ import { PianoKeyboard, type ActiveHandBeat } from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { NotesDrawer } from './components/NotesDrawer';
+import { SoundFontDrawer, type ActiveDownloadState } from './components/SoundFontDrawer';
 
 const EMPTY_SELECTION: ActiveSelection = {
   primaryBeatKey: null,
@@ -159,6 +173,15 @@ export function App() {
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [soundFontOpen, setSoundFontOpen] = useState(false);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [soundFontMetas, setSoundFontMetas] = useState<SoundFontMeta[]>([]);
+  const [switchingSfId, setSwitchingSfId] = useState<string | null>(null);
+  const [activeSfDownload, setActiveSfDownload] = useState<ActiveDownloadState | null>(null);
+  const [sfStatusMsg, setSfStatusMsg] = useState<string | null>(null);
+  const [sfErrorMsg, setSfErrorMsg] = useState<string | null>(null);
+  const sfDownloadAbortRef = useRef<AbortController | null>(null);
+  const appliedSfIdRef = useRef<string>(BUILTIN_SOUNDFONT_ID);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const [volumeToast, setVolumeToast] = useState<number | null>(null);
   const volumeToastTimerRef = useRef<number | null>(null);
@@ -173,14 +196,16 @@ export function App() {
   );
   activeScoreRef.current = activeScore;
 
-  // Load IndexedDB library & user prefs asynchronously without blocking initial render
+  // Load IndexedDB library, cached soundfont metadata & user prefs asynchronously without blocking initial render
   useEffect(() => {
     let cancelled = false;
-    void initLibrary()
-      .then(({ scores: dbScores, prefs: dbPrefs }) => {
+    void Promise.all([initLibrary(), listSoundFontMetas().catch(() => [] as SoundFontMeta[])])
+      .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas]) => {
         if (cancelled) return;
         setScores(dbScores);
         setPrefs(dbPrefs);
+        setSoundFontMetas(sfMetas);
+        setPrefsLoaded(true);
         const initial =
           dbScores.find((s) => s.id === dbPrefs.activeScoreId) ?? dbScores[0] ?? PRESET_SCORES[0];
         if (initial && initial.alphaTex !== initialAlphaTex) {
@@ -200,6 +225,7 @@ export function App() {
       })
       .catch((err) => {
         console.warn('[App] initLibrary error:', err);
+        if (!cancelled) setPrefsLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -230,6 +256,246 @@ export function App() {
       return next;
     });
   }, []);
+
+  const activeSoundFontId = prefs.activeSoundFontId || BUILTIN_SOUNDFONT_ID;
+
+  const activeSoundFontName = useMemo(() => {
+    if (activeSoundFontId === BUILTIN_SOUNDFONT_ID) return BUILTIN_SOUNDFONT.shortName;
+    const cached = soundFontMetas.find((m) => m.id === activeSoundFontId);
+    if (cached) return cached.name;
+    return findCatalogItem(activeSoundFontId)?.shortName ?? BUILTIN_SOUNDFONT.shortName;
+  }, [activeSoundFontId, soundFontMetas]);
+
+  // Auto-restore user's previously chosen custom/downloaded SoundFont once player & prefs are ready
+  useEffect(() => {
+    if (!playerReady || !prefsLoaded) return;
+    const desiredId = prefs.activeSoundFontId || BUILTIN_SOUNDFONT_ID;
+    if (desiredId === appliedSfIdRef.current) return;
+
+    let cancelled = false;
+    const restore = async () => {
+      if (desiredId === BUILTIN_SOUNDFONT_ID) {
+        try {
+          await scoreRef.current?.loadSoundFont(null);
+          if (!cancelled) appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
+        } catch (err) {
+          console.warn('[App] Failed to restore built-in soundfont:', err);
+        }
+        return;
+      }
+
+      setSwitchingSfId(desiredId);
+      try {
+        const data = await getSoundFontData(desiredId);
+        if (cancelled) return;
+        if (!data) {
+          // Cached file not present on this device (e.g. after importing a backup) -> silently fall back
+          appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
+          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+          return;
+        }
+        await scoreRef.current?.loadSoundFont(new Uint8Array(data));
+        if (!cancelled) {
+          appliedSfIdRef.current = desiredId;
+        }
+      } catch (err) {
+        console.warn('[App] Failed to restore persisted soundfont:', err);
+        if (!cancelled) {
+          appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
+          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+          setSfErrorMsg('上次选中的外置音源加载失败，已自动回退到内置轻量钢琴');
+        }
+      } finally {
+        if (!cancelled) setSwitchingSfId(null);
+      }
+    };
+
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [playerReady, prefsLoaded, prefs.activeSoundFontId, updatePrefs]);
+
+  // Cancel any in-flight soundfont download on unmount
+  useEffect(() => {
+    return () => {
+      sfDownloadAbortRef.current?.abort();
+    };
+  }, []);
+
+  const clearSfFeedback = useCallback(() => {
+    setSfStatusMsg(null);
+    setSfErrorMsg(null);
+  }, []);
+
+  const handleSelectSoundFont = useCallback(
+    async (id: string) => {
+      clearSfFeedback();
+      setSwitchingSfId(id);
+      try {
+        if (id === BUILTIN_SOUNDFONT_ID) {
+          await scoreRef.current?.loadSoundFont(null);
+          appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
+          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+          setSfStatusMsg(`已切换为「${BUILTIN_SOUNDFONT.name}」`);
+          return;
+        }
+
+        const data = await getSoundFontData(id);
+        if (!data) {
+          setSoundFontMetas(await listSoundFontMetas());
+          setSfErrorMsg('该音源缓存不存在，请重新下载或导入');
+          return;
+        }
+        await scoreRef.current?.loadSoundFont(new Uint8Array(data));
+        appliedSfIdRef.current = id;
+        updatePrefs({ activeSoundFontId: id });
+        const meta = soundFontMetas.find((m) => m.id === id);
+        const label = meta?.name ?? findCatalogItem(id)?.name ?? '外置钢琴音源';
+        setSfStatusMsg(`已启用「${label}」，点击上方「试听当前音色」即可感受变化`);
+      } catch (err) {
+        setSfErrorMsg(err instanceof Error ? err.message : '音源切换失败');
+      } finally {
+        setSwitchingSfId(null);
+      }
+    },
+    [clearSfFeedback, soundFontMetas, updatePrefs],
+  );
+
+  const handleDownloadCatalogSoundFont = useCallback(
+    async (item: SoundFontCatalogItem) => {
+      clearSfFeedback();
+      sfDownloadAbortRef.current?.abort();
+      const controller = new AbortController();
+      sfDownloadAbortRef.current = controller;
+      setActiveSfDownload({ id: item.id, loaded: 0, total: item.sizeBytes });
+
+      try {
+        const buf = await downloadCatalogSoundFont(
+          item,
+          (progress) => {
+            setActiveSfDownload({ id: item.id, loaded: progress.loaded, total: progress.total });
+          },
+          controller.signal,
+        );
+
+        const info = inspectSoundFont(new Uint8Array(buf));
+        const meta: SoundFontMeta = {
+          id: item.id,
+          name: item.name,
+          fileName: item.fileName,
+          format: info.format,
+          sizeBytes: buf.byteLength,
+          source: 'catalog',
+          catalogId: item.id,
+          presetName: info.pianoPresetName,
+          addedAt: Date.now(),
+        };
+        await saveSoundFont(meta, buf);
+        const nextMetas = await listSoundFontMetas();
+        setSoundFontMetas(nextMetas);
+        setActiveSfDownload(null);
+
+        if (scoreRef.current && playerReady) {
+          setSwitchingSfId(item.id);
+          await scoreRef.current.loadSoundFont(new Uint8Array(buf));
+          appliedSfIdRef.current = item.id;
+        }
+        updatePrefs({ activeSoundFontId: item.id });
+        setSfStatusMsg(`已下载并启用「${item.name}」（已缓存在本机，下次离线秒开）`);
+      } catch (err) {
+        if (controller.signal.aborted) {
+          setSfStatusMsg('已取消音源下载');
+        } else {
+          setSfErrorMsg(
+            err instanceof Error
+              ? err.message
+              : '下载失败，请检查网络或点击「原链」手动下载后本地导入',
+          );
+        }
+      } finally {
+        if (sfDownloadAbortRef.current === controller) {
+          sfDownloadAbortRef.current = null;
+        }
+        setActiveSfDownload((cur) => (cur?.id === item.id ? null : cur));
+        setSwitchingSfId((cur) => (cur === item.id ? null : cur));
+      }
+    },
+    [clearSfFeedback, playerReady, updatePrefs],
+  );
+
+  const handleCancelSoundFontDownload = useCallback(() => {
+    sfDownloadAbortRef.current?.abort();
+  }, []);
+
+  const handleImportLocalSoundFont = useCallback(
+    async (file: File) => {
+      clearSfFeedback();
+      const id = generateSoundFontId();
+      setSwitchingSfId(id);
+      let saved = false;
+      try {
+        const buf = await file.arrayBuffer();
+        const info = inspectSoundFont(new Uint8Array(buf));
+        const displayName = file.name.replace(/\.(sf2|sf3)$/i, '') || '本地钢琴音源';
+        const meta: SoundFontMeta = {
+          id,
+          name: displayName,
+          fileName: file.name,
+          format: info.format,
+          sizeBytes: buf.byteLength,
+          source: 'custom',
+          presetName: info.pianoPresetName,
+          addedAt: Date.now(),
+        };
+
+        if (scoreRef.current && playerReady) {
+          await scoreRef.current.loadSoundFont(new Uint8Array(buf));
+          appliedSfIdRef.current = id;
+        }
+        await saveSoundFont(meta, buf);
+        saved = true;
+        setSoundFontMetas(await listSoundFontMetas());
+        updatePrefs({ activeSoundFontId: id });
+        setSfStatusMsg(`已导入并启用「${displayName}」（预设：${info.pianoPresetName}）`);
+      } catch (err) {
+        if (saved) {
+          await deleteSoundFont(id).catch(() => undefined);
+          setSoundFontMetas(await listSoundFontMetas().catch(() => []));
+        }
+        setSfErrorMsg(err instanceof Error ? err.message : '导入音源失败');
+      } finally {
+        setSwitchingSfId(null);
+      }
+    },
+    [clearSfFeedback, playerReady, updatePrefs],
+  );
+
+  const handleDeleteCachedSoundFont = useCallback(
+    async (id: string) => {
+      clearSfFeedback();
+      const target = soundFontMetas.find((m) => m.id === id);
+      await deleteSoundFont(id);
+      setSoundFontMetas(await listSoundFontMetas());
+
+      if (activeSoundFontId === id) {
+        setSwitchingSfId(BUILTIN_SOUNDFONT_ID);
+        try {
+          if (scoreRef.current && playerReady) {
+            await scoreRef.current.loadSoundFont(null);
+          }
+          appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
+          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+        } finally {
+          setSwitchingSfId(null);
+        }
+        setSfStatusMsg(`已删除「${target?.name ?? '音源'}」缓存并切回内置轻量钢琴`);
+      } else {
+        setSfStatusMsg(`已删除「${target?.name ?? '音源'}」本地缓存`);
+      }
+    },
+    [activeSoundFontId, clearSfFeedback, playerReady, soundFontMetas, updatePrefs],
+  );
 
   // Switch active score
   const selectScoreById = useCallback(
@@ -835,7 +1101,13 @@ export function App() {
         editorMode={editorMode}
         theme={prefs.theme}
         hasNotes={Boolean(activeScore?.notesMarkdown?.trim())}
+        hasCustomSoundFont={activeSoundFontId !== BUILTIN_SOUNDFONT_ID}
+        activeSoundFontName={activeSoundFontName}
         onOpenLibrary={() => setLibraryOpen(true)}
+        onOpenSoundFonts={() => {
+          clearSfFeedback();
+          setSoundFontOpen(true);
+        }}
         onOpenNotes={() => setNotesOpen(true)}
         onToggleEditorMode={() => {
           if (editorMode === 'read') {
@@ -993,6 +1265,25 @@ export function App() {
         notesMarkdown={activeScore?.notesMarkdown ?? ''}
         onClose={() => setNotesOpen(false)}
         onSaveNotes={handleSaveNotes}
+      />
+
+      <SoundFontDrawer
+        open={soundFontOpen}
+        activeSoundFontId={activeSoundFontId}
+        switchingId={switchingSfId}
+        playerReady={playerReady}
+        cachedMetas={soundFontMetas}
+        activeDownload={activeSfDownload}
+        statusMsg={sfStatusMsg}
+        errorMsg={sfErrorMsg}
+        onClose={() => setSoundFontOpen(false)}
+        onClearFeedback={clearSfFeedback}
+        onSelectSoundFont={(id) => void handleSelectSoundFont(id)}
+        onDownloadCatalog={(item) => void handleDownloadCatalogSoundFont(item)}
+        onCancelDownload={handleCancelSoundFontDownload}
+        onImportLocalFile={(file) => void handleImportLocalSoundFont(file)}
+        onDeleteCached={(id) => void handleDeleteCachedSoundFont(id)}
+        onAudition={() => scoreRef.current?.auditionPiano()}
       />
     </div>
   );

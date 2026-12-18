@@ -3,6 +3,37 @@ export type ScoreLayoutMode = 'page' | 'horizontal';
 export type FollowHandMode = 'auto' | 'rh' | 'lh';
 export type SolfegeMode = 'movable' | 'fixed';
 export type EditorMode = 'read' | 'edit';
+export type SoundFontFormat = 'sf2' | 'sf3';
+
+export interface SoundFontCatalogItem {
+  id: string;
+  name: string;
+  shortName: string;
+  fileName: string;
+  format: SoundFontFormat;
+  sizeBytes: number;
+  license: string;
+  style: string;
+  recommended?: boolean;
+  description: string;
+  downloadUrl: string;
+  mirrorUrls?: string[];
+  corsMirrorUrls?: string[];
+  sourceLabel: string;
+  directCors?: boolean;
+}
+
+export interface SoundFontMeta {
+  id: string;
+  name: string;
+  fileName: string;
+  format: SoundFontFormat;
+  sizeBytes: number;
+  source: 'catalog' | 'custom';
+  catalogId?: string;
+  presetName?: string;
+  addedAt: number;
+}
 
 export interface ScoreRecord {
   id: string;
@@ -31,6 +62,7 @@ export interface UserPrefs {
   masterVolume: number; // 0.0 - 1.0
   activeScoreId: string | null;
   tempoRate: number; // 0.5 - 1.25
+  activeSoundFontId?: string;
   iosMuteHintDismissed?: boolean;
 }
 

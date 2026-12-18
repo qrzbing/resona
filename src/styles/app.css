@@ -1534,6 +1534,8 @@ button {
 }
 
 .tag-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 700;
   padding: 1px 6px;
@@ -1704,6 +1706,154 @@ button {
   text-align: center;
   padding: 24px 12px;
   color: var(--text-muted);
+}
+
+/* SoundFont manager drawer */
+.sf-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.sf-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sf-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sf-section-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.sf-section-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sf-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sf-card .score-card-title-row {
+  flex-wrap: wrap;
+}
+
+.sf-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.sf-tag-rec {
+  background: var(--rh-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.sf-active-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.sf-use-btn,
+.sf-download-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--rh-bg);
+}
+
+.sf-use-btn:disabled,
+.sf-download-btn:disabled {
+  opacity: 0.5;
+}
+
+.sf-ext-link {
+  text-decoration: none;
+}
+
+.sf-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sf-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.sf-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.sf-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sf-cancel-link {
+  border: none;
+  background: transparent;
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+@keyframes sf-spin-anim {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sf-spin {
+  animation: sf-spin-anim 900ms linear infinite;
 }
 
 @media (max-width: 400px) {
