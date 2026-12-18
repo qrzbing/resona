@@ -1,0 +1,999 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ActiveSelection,
+  BackupPayload,
+  BeatSyncEntry,
+  DiagnosticItem,
+  EditorMode,
+  FollowHandMode,
+  LoopRange,
+  ScoreRecord,
+  SyncIndex,
+  UserPrefs,
+} from './types';
+import {
+  DEFAULT_PREFS,
+  createBackupPayload,
+  deleteScore,
+  generateScoreId,
+  importBackupPayload,
+  initLibrary,
+  restorePresets,
+  savePrefs,
+  saveScore,
+} from './data/db';
+import { BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
+import {
+  findCompanionBeats,
+  findSyncAtOffset,
+  parseAlphaTexWithSync,
+} from './engine/alphatexSync';
+import {
+  extractAlphaTexTitle,
+  triggerFileDownload,
+  type ParsedImportCandidate,
+} from './engine/markdownCodec';
+import { TopBar } from './components/TopBar';
+import { ScorePane, type ScorePaneHandle } from './components/ScorePane';
+import { SyncBar } from './components/SyncBar';
+import { TextPane } from './components/TextPane';
+import { PianoKeyboard, type ActiveHandBeat } from './components/PianoKeyboard';
+import { PracticeBar } from './components/PracticeBar';
+import { LibraryDrawer } from './components/LibraryDrawer';
+import { NotesDrawer } from './components/NotesDrawer';
+
+const EMPTY_SELECTION: ActiveSelection = {
+  primaryBeatKey: null,
+  primaryNoteKey: null,
+  activeBeatKeys: [],
+  rhBeat: null,
+  lhBeat: null,
+  rhBeats: [],
+  lhBeats: [],
+  primaryBeat: null,
+  primaryNote: null,
+  source: 'init',
+};
+
+function mergeVoiceBeats(primary: BeatSyncEntry | null, companions: BeatSyncEntry[]): BeatSyncEntry[] {
+  const byVoice = new Map<number, BeatSyncEntry>();
+  for (const b of companions) byVoice.set(b.voiceIndex, b);
+  if (primary) byVoice.set(primary.voiceIndex, primary);
+  return Array.from(byVoice.values()).sort((a, b) => a.voiceIndex - b.voiceIndex);
+}
+
+function pickRepresentativeBeat(beats: BeatSyncEntry[]): BeatSyncEntry | null {
+  if (beats.length === 0) return null;
+  return beats.find((b) => !b.isRest && b.notes.length > 0) ?? beats[0];
+}
+
+function buildSelectionFromBeat(
+  index: SyncIndex,
+  beat: BeatSyncEntry,
+  noteKey: string | null,
+  source: ActiveSelection['source'],
+): ActiveSelection {
+  const primaryNote =
+    (noteKey ? index.noteByKey.get(noteKey) : null) ?? beat.notes[0] ?? null;
+
+  let rhBeats: BeatSyncEntry[] = [];
+  let lhBeats: BeatSyncEntry[] = [];
+  let rhBeat: BeatSyncEntry | null = null;
+  let lhBeat: BeatSyncEntry | null = null;
+
+  if (index.isTwoHandPiano) {
+    const rhComp = findCompanionBeats(index, beat.barIndex, 0, beat.tickInBar);
+    const lhComp = findCompanionBeats(index, beat.barIndex, 1, beat.tickInBar);
+    if (beat.staffIndex === 0) {
+      rhBeats = mergeVoiceBeats(beat, rhComp);
+      lhBeats = lhComp;
+      rhBeat = beat;
+      lhBeat = pickRepresentativeBeat(lhBeats);
+    } else if (beat.staffIndex === 1) {
+      lhBeats = mergeVoiceBeats(beat, lhComp);
+      rhBeats = rhComp;
+      lhBeat = beat;
+      rhBeat = pickRepresentativeBeat(rhBeats);
+    } else {
+      rhBeats = [beat];
+      rhBeat = beat;
+    }
+  } else {
+    rhBeats = mergeVoiceBeats(beat, findCompanionBeats(index, beat.barIndex, beat.staffIndex, beat.tickInBar));
+    rhBeat = beat;
+  }
+
+  const keySet = new Set<string>();
+  for (const b of rhBeats) keySet.add(b.key);
+  for (const b of lhBeats) keySet.add(b.key);
+  keySet.add(beat.key);
+
+  return {
+    primaryBeatKey: beat.key,
+    primaryNoteKey: primaryNote?.key ?? null,
+    activeBeatKeys: Array.from(keySet),
+    rhBeat,
+    lhBeat,
+    rhBeats,
+    lhBeats,
+    primaryBeat: beat,
+    primaryNote,
+    source,
+  };
+}
+
+export function App() {
+  const [scores, setScores] = useState<ScoreRecord[]>(PRESET_SCORES);
+  const [prefs, setPrefs] = useState<UserPrefs>(DEFAULT_PREFS);
+
+  const initialAlphaTex = PRESET_SCORES[0]?.alphaTex ?? BLANK_SCORE_TEMPLATE;
+
+  const initialParsed = useMemo(() => {
+    try {
+      return parseAlphaTexWithSync(initialAlphaTex);
+    } catch (err) {
+      console.error('[App] Initial parse failed:', err);
+      return { score: null, syncIndex: null, diagnostics: [], hasErrors: true };
+    }
+  }, [initialAlphaTex]);
+
+  const [draftAlphaTex, setDraftAlphaTex] = useState<string>(initialAlphaTex);
+  const [validAlphaTex, setValidAlphaTex] = useState<string>(initialAlphaTex);
+  const [syncIndex, setSyncIndex] = useState<SyncIndex | null>(initialParsed.syncIndex);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>(initialParsed.diagnostics);
+  const [hasSyntaxError, setHasSyntaxError] = useState(initialParsed.hasErrors);
+
+  const [editorMode, setEditorMode] = useState<EditorMode>('read');
+  const [selection, setSelection] = useState<ActiveSelection>(() => {
+    const firstBeat = initialParsed.syncIndex?.timeline[0]?.beats[0];
+    return initialParsed.syncIndex && firstBeat
+      ? buildSelectionFromBeat(initialParsed.syncIndex, firstBeat, null, 'init')
+      : EMPTY_SELECTION;
+  });
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playerReady, setPlayerReady] = useState(false);
+  const [muteRh, setMuteRh] = useState(false);
+  const [muteLh, setMuteLh] = useState(false);
+  const [loopRange, setLoopRange] = useState<LoopRange | null>(null);
+  const [progress, setProgress] = useState({ current: 0, end: 1 });
+
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const [volumeToast, setVolumeToast] = useState<number | null>(null);
+  const volumeToastTimerRef = useRef<number | null>(null);
+
+  const scoreRef = useRef<ScorePaneHandle | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const activeScoreRef = useRef<ScoreRecord | null>(null);
+
+  const activeScore = useMemo(
+    () => scores.find((s) => s.id === prefs.activeScoreId) ?? scores[0] ?? null,
+    [scores, prefs.activeScoreId],
+  );
+  activeScoreRef.current = activeScore;
+
+  // Load IndexedDB library & user prefs asynchronously without blocking initial render
+  useEffect(() => {
+    let cancelled = false;
+    void initLibrary()
+      .then(({ scores: dbScores, prefs: dbPrefs }) => {
+        if (cancelled) return;
+        setScores(dbScores);
+        setPrefs(dbPrefs);
+        const initial =
+          dbScores.find((s) => s.id === dbPrefs.activeScoreId) ?? dbScores[0] ?? PRESET_SCORES[0];
+        if (initial && initial.alphaTex !== initialAlphaTex) {
+          setDraftAlphaTex(initial.alphaTex);
+          setValidAlphaTex(initial.alphaTex);
+          const parsed = parseAlphaTexWithSync(initial.alphaTex);
+          if (parsed.syncIndex) {
+            setSyncIndex(parsed.syncIndex);
+            const firstBeat = parsed.syncIndex.timeline[0]?.beats[0];
+            if (firstBeat) {
+              setSelection(buildSelectionFromBeat(parsed.syncIndex, firstBeat, null, 'init'));
+            }
+          }
+          setDiagnostics(parsed.diagnostics);
+          setHasSyntaxError(parsed.hasErrors);
+        }
+      })
+      .catch((err) => {
+        console.warn('[App] initLibrary error:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sync theme attribute on <html>
+  useEffect(() => {
+    document.documentElement.dataset.theme = prefs.theme;
+  }, [prefs.theme]);
+
+  // Track mobile virtual keyboard via visualViewport so quick-symbol bar sits right above it
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      setViewportHeight(Math.round(vv.height));
+    };
+    update();
+    vv.addEventListener('resize', update);
+    return () => vv.removeEventListener('resize', update);
+  }, []);
+
+  const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      void savePrefs(next);
+      return next;
+    });
+  }, []);
+
+  // Switch active score
+  const selectScoreById = useCallback(
+    (id: string, listOverride?: ScoreRecord[]) => {
+      const targetList = listOverride ?? scores;
+      const target = targetList.find((s) => s.id === id);
+      if (!target) return;
+
+      scoreRef.current?.stop();
+      setIsPlaying(false);
+      setLoopRange(null);
+      setMuteRh(false);
+      setMuteLh(false);
+      setEditorMode('read');
+
+      updatePrefs({ activeScoreId: target.id });
+      setDraftAlphaTex(target.alphaTex);
+
+      const parsed = parseAlphaTexWithSync(target.alphaTex);
+      setDiagnostics(parsed.diagnostics);
+      setHasSyntaxError(parsed.hasErrors);
+      if (parsed.syncIndex) {
+        setValidAlphaTex(target.alphaTex);
+        setSyncIndex(parsed.syncIndex);
+        const firstBeat = parsed.syncIndex.timeline[0]?.beats[0];
+        setSelection(
+          firstBeat
+            ? buildSelectionFromBeat(parsed.syncIndex, firstBeat, null, 'init')
+            : EMPTY_SELECTION,
+        );
+      } else {
+        setSelection(EMPTY_SELECTION);
+      }
+    },
+    [scores, updatePrefs],
+  );
+
+  // Debounced live parse & autosave when user edits draftAlphaTex
+  const parseTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const handleDraftChange = useCallback(
+    (nextText: string) => {
+      setDraftAlphaTex(nextText);
+
+      if (parseTimerRef.current) window.clearTimeout(parseTimerRef.current);
+      parseTimerRef.current = window.setTimeout(() => {
+        const parsed = parseAlphaTexWithSync(nextText);
+        setDiagnostics(parsed.diagnostics);
+        setHasSyntaxError(parsed.hasErrors);
+        if (!parsed.hasErrors && parsed.syncIndex) {
+          setValidAlphaTex(nextText);
+          setSyncIndex(parsed.syncIndex);
+        }
+      }, 340);
+
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        const current = activeScoreRef.current;
+        const parsedTitle = extractAlphaTexTitle(nextText);
+        if (!current) {
+          const created: ScoreRecord = {
+            id: generateScoreId(),
+            title: parsedTitle || '新建钢琴练习',
+            alphaTex: nextText,
+            notesMarkdown: '',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          setScores((prev) => [created, ...prev]);
+          updatePrefs({ activeScoreId: created.id });
+          void saveScore(created);
+          return;
+        }
+        const updated: ScoreRecord = {
+          ...current,
+          alphaTex: nextText,
+          title: parsedTitle || current.title,
+          updatedAt: Date.now(),
+        };
+        setScores((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        void saveScore(updated);
+      }, 600);
+    },
+    [updatePrefs],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (parseTimerRef.current) window.clearTimeout(parseTimerRef.current);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (volumeToastTimerRef.current) window.clearTimeout(volumeToastTimerRef.current);
+    };
+  }, []);
+
+  // Audition helper that respects RH / LH mute states and merges all active voices
+  const auditionSelection = useCallback(
+    (sel: ActiveSelection, singleHandOnly = false) => {
+      const midis: number[] = [];
+      if (singleHandOnly && sel.primaryBeat) {
+        const staffIdx = sel.primaryBeat.staffIndex;
+        const muted = (staffIdx === 0 && muteRh) || (staffIdx === 1 && muteLh);
+        if (!muted) {
+          for (const n of sel.primaryBeat.notes) midis.push(n.midi);
+        }
+      } else {
+        if (!muteRh) {
+          const rhList = sel.rhBeats.length > 0 ? sel.rhBeats : sel.rhBeat ? [sel.rhBeat] : [];
+          for (const b of rhList) {
+            for (const n of b.notes) midis.push(n.midi);
+          }
+        }
+        if (!muteLh) {
+          const lhList = sel.lhBeats.length > 0 ? sel.lhBeats : sel.lhBeat ? [sel.lhBeat] : [];
+          for (const b of lhList) {
+            for (const n of b.notes) midis.push(n.midi);
+          }
+        }
+      }
+      if (midis.length > 0) {
+        scoreRef.current?.auditionPitches(midis, 520);
+      }
+    },
+    [muteRh, muteLh],
+  );
+
+  // 1. Score -> Text & Keyboard sync (single tap on staff)
+  const handleSelectFromScore = useCallback(
+    (beatKey: string, noteKey: string | null) => {
+      if (!syncIndex) return;
+      const beat = syncIndex.beatByKey.get(beatKey);
+      if (!beat) return;
+      const nextSel = buildSelectionFromBeat(syncIndex, beat, noteKey, 'score');
+      setSelection(nextSel);
+      scoreRef.current?.seekToTick(beat.absoluteTick);
+      if (!isPlaying) {
+        auditionSelection(nextSel, false);
+      }
+    },
+    [syncIndex, isPlaying, auditionSelection],
+  );
+
+  // Double tap on staff -> start continuous playback from that beat
+  const handleDoubleTapFromScore = useCallback(
+    (beatKey: string, tick: number) => {
+      if (syncIndex) {
+        const beat = syncIndex.beatByKey.get(beatKey);
+        if (beat) {
+          setSelection(buildSelectionFromBeat(syncIndex, beat, null, 'score'));
+        }
+      }
+      scoreRef.current?.playFromTick(tick);
+    },
+    [syncIndex],
+  );
+
+  // 2. Text -> Score & Keyboard sync (tap token in Read mode, or move cursor in Edit mode)
+  const handleSelectFromText = useCallback(
+    (offset: number) => {
+      if (!syncIndex) return;
+      const hit = findSyncAtOffset(syncIndex, offset);
+      if (!hit.beat) return;
+      const nextSel = buildSelectionFromBeat(syncIndex, hit.beat, hit.note?.key ?? null, 'text');
+      setSelection(nextSel);
+      scoreRef.current?.seekToTick(hit.beat.absoluteTick);
+      if (editorMode === 'read' && !isPlaying) {
+        scoreRef.current?.unlockAudio();
+        auditionSelection(nextSel, true);
+      }
+    },
+    [syncIndex, editorMode, isPlaying, auditionSelection],
+  );
+
+  // 3. Playback -> Score + Text + Keyboard sync (full multi-voice support)
+  const handlePlaybackBeatsChange = useCallback(
+    (beatKeys: string[]) => {
+      if (!syncIndex) return;
+      const matched = beatKeys
+        .map((k) => syncIndex.beatByKey.get(k))
+        .filter((b): b is BeatSyncEntry => Boolean(b));
+      if (matched.length === 0) return;
+
+      // Determine latest active musical position to include any sustained voices still sounding
+      let refBeat = matched[0];
+      for (const b of matched) {
+        if (b.absoluteTick > refBeat.absoluteTick) refBeat = b;
+      }
+
+      const matchedRh = matched.filter((b) => b.staffIndex === 0);
+      const matchedLh = syncIndex.isTwoHandPiano ? matched.filter((b) => b.staffIndex === 1) : [];
+
+      // Merge exact matched beats with any sustained companion voices at the same tick
+      const rhComp = findCompanionBeats(syncIndex, refBeat.barIndex, 0, refBeat.tickInBar);
+      const rhByVoice = new Map<number, BeatSyncEntry>();
+      for (const b of rhComp) rhByVoice.set(b.voiceIndex, b);
+      for (const b of matchedRh) rhByVoice.set(b.voiceIndex, b);
+      const rhBeats = Array.from(rhByVoice.values()).sort((a, b) => a.voiceIndex - b.voiceIndex);
+
+      let lhBeats: BeatSyncEntry[] = [];
+      if (syncIndex.isTwoHandPiano) {
+        const lhComp = findCompanionBeats(syncIndex, refBeat.barIndex, 1, refBeat.tickInBar);
+        const lhByVoice = new Map<number, BeatSyncEntry>();
+        for (const b of lhComp) lhByVoice.set(b.voiceIndex, b);
+        for (const b of matchedLh) lhByVoice.set(b.voiceIndex, b);
+        lhBeats = Array.from(lhByVoice.values()).sort((a, b) => a.voiceIndex - b.voiceIndex);
+      }
+
+      const rhBeat = pickRepresentativeBeat(matchedRh) ?? pickRepresentativeBeat(rhBeats);
+      const lhBeat = pickRepresentativeBeat(matchedLh) ?? pickRepresentativeBeat(lhBeats);
+
+      const primaryBeat =
+        prefs.followHand === 'lh' && lhBeat ? lhBeat : (rhBeat ?? lhBeat ?? matched[0]);
+
+      const keySet = new Set<string>(matched.map((b) => b.key));
+      for (const b of rhBeats) keySet.add(b.key);
+      for (const b of lhBeats) keySet.add(b.key);
+
+      setSelection({
+        primaryBeatKey: primaryBeat?.key ?? null,
+        primaryNoteKey: primaryBeat?.notes[0]?.key ?? null,
+        activeBeatKeys: Array.from(keySet),
+        rhBeat,
+        lhBeat,
+        rhBeats,
+        lhBeats,
+        primaryBeat,
+        primaryNote: primaryBeat?.notes[0] ?? null,
+        source: 'playback',
+      });
+    },
+    [syncIndex, prefs.followHand],
+  );
+
+  // Click on RH or LH chip in Dual-Hand Sync Bar
+  const handleJumpToHandBeat = useCallback(
+    (beat: BeatSyncEntry) => {
+      if (!syncIndex) return;
+      const nextSel = buildSelectionFromBeat(syncIndex, beat, beat.notes[0]?.key ?? null, 'step');
+      setSelection(nextSel);
+      scoreRef.current?.seekToTick(beat.absoluteTick);
+      if (!isPlaying) {
+        scoreRef.current?.unlockAudio();
+        auditionSelection(nextSel, true);
+      }
+    },
+    [syncIndex, isPlaying, auditionSelection],
+  );
+
+  // Step Prev / Next Beat across global musical timeline
+  const handleStepBeat = useCallback(
+    (delta: -1 | 1) => {
+      if (!syncIndex || syncIndex.timeline.length === 0) return;
+      if (isPlaying) {
+        scoreRef.current?.pause();
+      }
+      scoreRef.current?.unlockAudio();
+
+      const currentTick = selection.primaryBeat?.absoluteTick ?? -1;
+      let curIdx = syncIndex.timeline.findIndex((s) => s.absoluteTick === currentTick);
+      if (curIdx === -1) {
+        curIdx = delta > 0 ? -1 : 1;
+      }
+      const nextIdx = Math.max(0, Math.min(syncIndex.timeline.length - 1, curIdx + delta));
+      const step = syncIndex.timeline[nextIdx];
+      if (!step) return;
+
+      const preferred =
+        prefs.followHand === 'lh'
+          ? (step.beats.find((b) => b.staffIndex === 1) ?? step.beats[0])
+          : (step.beats.find((b) => b.staffIndex === 0) ?? step.beats[0]);
+      if (!preferred) return;
+
+      const nextSel = buildSelectionFromBeat(syncIndex, preferred, null, 'step');
+      setSelection(nextSel);
+      scoreRef.current?.seekToTick(step.absoluteTick);
+      auditionSelection(nextSel, false);
+    },
+    [syncIndex, isPlaying, selection.primaryBeat, prefs.followHand, auditionSelection],
+  );
+
+  // Step Prev / Next Measure (ArrowLeft / ArrowRight in read mode)
+  const handleStepBar = useCallback(
+    (delta: -1 | 1) => {
+      if (!syncIndex || syncIndex.barCount === 0) return;
+      const curBar = selection.primaryBeat?.barIndex ?? 0;
+      const targetBar = Math.max(0, Math.min(syncIndex.barCount - 1, curBar + delta));
+      const step = syncIndex.timeline.find((s) => s.barIndex === targetBar);
+      if (!step) return;
+
+      const preferred =
+        prefs.followHand === 'lh'
+          ? (step.beats.find((b) => b.staffIndex === 1) ?? step.beats[0])
+          : (step.beats.find((b) => b.staffIndex === 0) ?? step.beats[0]);
+      if (!preferred) return;
+
+      const nextSel = buildSelectionFromBeat(syncIndex, preferred, null, 'step');
+      setSelection(nextSel);
+      scoreRef.current?.seekToTick(step.absoluteTick);
+      if (!isPlaying) {
+        scoreRef.current?.unlockAudio();
+        auditionSelection(nextSel, false);
+      }
+    },
+    [syncIndex, isPlaying, selection.primaryBeat, prefs.followHand, auditionSelection],
+  );
+
+  const adjustVolume = useCallback(
+    (delta: number) => {
+      const cur = typeof prefs.masterVolume === 'number' ? prefs.masterVolume : 1;
+      const nextVol = Math.round(Math.max(0, Math.min(1, cur + delta)) * 100) / 100;
+      updatePrefs({ masterVolume: nextVol });
+      setVolumeToast(nextVol);
+      if (volumeToastTimerRef.current) window.clearTimeout(volumeToastTimerRef.current);
+      volumeToastTimerRef.current = window.setTimeout(() => setVolumeToast(null), 1200);
+    },
+    [prefs.masterVolume, updatePrefs],
+  );
+
+  // Read-mode keyboard shortcuts:
+  // Space = Play/Pause, ArrowLeft/Right = Prev/Next bar, ArrowUp/Down = Volume (while playing)
+  useEffect(() => {
+    if (editorMode !== 'read' || libraryOpen || notesOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          scoreRef.current?.playPause();
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleStepBar(-1);
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleStepBar(1);
+        return;
+      }
+
+      if (isPlaying && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjustVolume(e.key === 'ArrowUp' ? 0.1 : -0.1);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [editorMode, libraryOpen, notesOpen, isPlaying, handleStepBar, adjustVolume]);
+
+  // Draggable split divider between ScorePane and TextPane
+  const handleSplitterPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editorMode === 'edit') return;
+    const container = workspaceRef.current;
+    if (!container) return;
+    e.preventDefault();
+    const rect = container.getBoundingClientRect();
+    let latestRatio = prefs.splitRatio;
+
+    const onMove = (ev: PointerEvent) => {
+      const y = ev.clientY - rect.top;
+      const ratio = Math.max(0.24, Math.min(0.74, y / rect.height));
+      latestRatio = Math.round(ratio * 100) / 100;
+      setPrefs((p) => ({ ...p, splitRatio: latestRatio }));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      updatePrefs({ splitRatio: latestRatio });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Library actions
+  const handleCreateBlank = async () => {
+    const newScore: ScoreRecord = {
+      id: generateScoreId(),
+      title: '新建钢琴练习',
+      alphaTex: BLANK_SCORE_TEMPLATE,
+      notesMarkdown: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    await saveScore(newScore);
+    const nextList = [newScore, ...scores];
+    setScores(nextList);
+    selectScoreById(newScore.id, nextList);
+    setEditorMode('edit');
+  };
+
+  const handleToggleFavorite = async (id: string) => {
+    const target = scores.find((s) => s.id === id);
+    if (!target) return;
+    const updated = { ...target, favorite: !target.favorite };
+    await saveScore(updated);
+    setScores((prev) =>
+      prev
+        .map((s) => (s.id === id ? updated : s))
+        .sort((a, b) =>
+          Boolean(a.favorite) !== Boolean(b.favorite)
+            ? a.favorite
+              ? -1
+              : 1
+            : b.updatedAt - a.updatedAt,
+        ),
+    );
+  };
+
+  const handleDeleteScore = async (id: string) => {
+    if (scores.length <= 1) return;
+    await deleteScore(id);
+    const remaining = scores.filter((s) => s.id !== id);
+    setScores(remaining);
+    if (prefs.activeScoreId === id && remaining[0]) {
+      selectScoreById(remaining[0].id, remaining);
+    }
+  };
+
+  const handleRestorePresets = async () => {
+    const updatedList = await restorePresets();
+    setScores(updatedList);
+  };
+
+  const handleImportCandidates = async (candidates: ParsedImportCandidate[]) => {
+    const created: ScoreRecord[] = candidates.map((c, i) => ({
+      id: generateScoreId(),
+      title: c.title,
+      alphaTex: c.alphaTex,
+      notesMarkdown: c.notesMarkdown,
+      sourceFileName: c.sourceFileName,
+      createdAt: Date.now() + i,
+      updatedAt: Date.now() + i,
+    }));
+    for (const s of created) {
+      await saveScore(s);
+    }
+    const nextList = [...created, ...scores];
+    setScores(nextList);
+    if (created[0]) {
+      selectScoreById(created[0].id, nextList);
+    }
+  };
+
+  const handleSaveNotes = (nextNotes: string) => {
+    const current = activeScoreRef.current;
+    if (!current) return;
+    const updated: ScoreRecord = { ...current, notesMarkdown: nextNotes, updatedAt: Date.now() };
+    setScores((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    void saveScore(updated);
+  };
+
+  const handleExportBackup = async () => {
+    const payload = await createBackupPayload(prefs);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(
+      JSON.stringify(payload, null, 2),
+      `piano-board-backup-${stamp}.json`,
+      'application/json;charset=utf-8',
+    );
+  };
+
+  const handleRestoreBackup = async (payload: BackupPayload, mode: 'merge' | 'overwrite') => {
+    const { scores: nextScores, prefs: restoredPrefs } = await importBackupPayload(payload, mode);
+    setScores(nextScores);
+    if (mode === 'overwrite' && restoredPrefs) {
+      const mergedPrefs: UserPrefs = { ...prefs, ...restoredPrefs };
+      if (!nextScores.some((s) => s.id === mergedPrefs.activeScoreId)) {
+        mergedPrefs.activeScoreId = nextScores[0]?.id ?? null;
+      }
+      setPrefs(mergedPrefs);
+      void savePrefs(mergedPrefs);
+      if (mergedPrefs.activeScoreId) {
+        selectScoreById(mergedPrefs.activeScoreId, nextScores);
+      }
+    } else if (nextScores[0] && !nextScores.some((s) => s.id === prefs.activeScoreId)) {
+      selectScoreById(nextScores[0].id, nextScores);
+    }
+  };
+
+  const cycleFollowHand = () => {
+    const order: FollowHandMode[] = ['auto', 'rh', 'lh'];
+    const idx = order.indexOf(prefs.followHand);
+    updatePrefs({ followHand: order[(idx + 1) % order.length] });
+  };
+
+  // Pre-release finger lift during playback right before a non-tied beat ends (per voice!),
+  // so Voice 1 repeated notes visibly lift & re-strike while Voice 2 whole notes stay smoothly held.
+  const isBeatLifting = useCallback(
+    (beat: BeatSyncEntry | null): boolean => {
+      if (!isPlaying || !beat || !syncIndex || beat.isRest || beat.notes.length === 0) {
+        return false;
+      }
+      if (beat.playbackDuration < 480) return false;
+      const beatEnd = beat.absoluteTick + beat.playbackDuration;
+      const windowTicks = Math.min(180, Math.round(beat.playbackDuration * 0.14));
+      if (progress.current < beatEnd - windowTicks || progress.current >= beatEnd) {
+        return false;
+      }
+
+      // Check next beat on the SAME staff AND SAME voice for ties
+      const sameBarBeats = syncIndex.beatsByBarStaffVoice.get(
+        `${beat.barIndex}:${beat.staffIndex}:${beat.voiceIndex}`,
+      );
+      let nextBeat: BeatSyncEntry | null = null;
+      if (sameBarBeats) {
+        const idx = sameBarBeats.findIndex((b) => b.key === beat.key);
+        if (idx >= 0 && idx + 1 < sameBarBeats.length) {
+          nextBeat = sameBarBeats[idx + 1];
+        }
+      }
+      if (!nextBeat) {
+        const nextBarBeats = syncIndex.beatsByBarStaffVoice.get(
+          `${beat.barIndex + 1}:${beat.staffIndex}:${beat.voiceIndex}`,
+        );
+        nextBeat = nextBarBeats?.[0] ?? null;
+      }
+      if (nextBeat && nextBeat.notes.length > 0) {
+        const curMidis = new Set(beat.notes.map((n) => n.midi));
+        const continuesViaTie = nextBeat.notes.some(
+          (n) => n.isTieDestination && curMidis.has(n.midi),
+        );
+        if (continuesViaTie) return false;
+      }
+      return true;
+    },
+    [isPlaying, syncIndex, progress.current],
+  );
+
+  // Build per-voice active keyboard descriptors for RH and LH
+  const rhHandBeats: ActiveHandBeat[] = useMemo(
+    () =>
+      selection.rhBeats
+        .filter((b) => !b.isRest && b.notes.length > 0)
+        .map((b) => ({
+          key: b.key,
+          midis: b.notes.map((n) => n.midi),
+          strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
+          lifting: isBeatLifting(b),
+        })),
+    [selection.rhBeats, isBeatLifting],
+  );
+
+  const lhHandBeats: ActiveHandBeat[] = useMemo(
+    () =>
+      selection.lhBeats
+        .filter((b) => !b.isRest && b.notes.length > 0)
+        .map((b) => ({
+          key: b.key,
+          midis: b.notes.map((n) => n.midi),
+          strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
+          lifting: isBeatLifting(b),
+        })),
+    [selection.lhBeats, isBeatLifting],
+  );
+  const scoreMidiRange = useMemo(() => {
+    if (!syncIndex || syncIndex.noteByKey.size === 0) return null;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const n of syncIndex.noteByKey.values()) {
+      if (n.midi < min) min = n.midi;
+      if (n.midi > max) max = n.midi;
+    }
+    return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
+  }, [syncIndex]);
+
+  const currentKeySig = selection.primaryBeat?.keySignature ?? 0;
+  const primaryStaffIndex = selection.primaryBeat?.staffIndex ?? 0;
+  const currentBarIndex = selection.primaryBeat?.barIndex ?? 0;
+  const isTwoHandPiano = syncIndex?.isTwoHandPiano ?? false;
+
+  // In edit mode, automatically collapse keyboard, force editor open, and compact score preview to ~36%
+  const effectiveScoreFraction = editorMode === 'edit' ? 0.36 : prefs.splitRatio;
+  const showKeyboard = prefs.keyboardVisible && editorMode === 'read';
+  const showEditor = prefs.editorVisible || editorMode === 'edit';
+
+  const rootStyle = viewportHeight ? { height: `${viewportHeight}px` } : undefined;
+
+  return (
+    <div className="app-shell" style={rootStyle}>
+      <TopBar
+        title={activeScore?.title ?? (extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard')}
+        editorMode={editorMode}
+        theme={prefs.theme}
+        hasNotes={Boolean(activeScore?.notesMarkdown?.trim())}
+        onOpenLibrary={() => setLibraryOpen(true)}
+        onOpenNotes={() => setNotesOpen(true)}
+        onToggleEditorMode={() => {
+          if (editorMode === 'read') {
+            if (!prefs.editorVisible) updatePrefs({ editorVisible: true });
+            setEditorMode('edit');
+          } else {
+            setEditorMode('read');
+          }
+        }}
+        onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
+      />
+
+      <main ref={workspaceRef} className="workspace">
+        <div
+          className="pane-top"
+          style={{
+            flex: showEditor ? `0 0 ${Math.round(effectiveScoreFraction * 100)}%` : '1 1 auto',
+          }}
+        >
+          <ScorePane
+            ref={scoreRef}
+            validAlphaTex={validAlphaTex}
+            syncIndex={syncIndex}
+            selection={selection}
+            theme={prefs.theme}
+            layoutMode={prefs.layoutMode}
+            scoreScale={prefs.scoreScale}
+            tempoRate={prefs.tempoRate}
+            masterVolume={prefs.masterVolume ?? 1}
+            volumeToast={volumeToast}
+            muteRh={muteRh}
+            muteLh={muteLh}
+            loopRange={loopRange}
+            isEditMode={editorMode === 'edit'}
+            hasSyntaxError={hasSyntaxError}
+            iosMuteHintDismissed={prefs.iosMuteHintDismissed}
+            onDismissIosMuteHint={() => updatePrefs({ iosMuteHintDismissed: true })}
+            onLayoutModeChange={(mode) => updatePrefs({ layoutMode: mode })}
+            onScoreScaleChange={(scale) => updatePrefs({ scoreScale: scale })}
+            onSelectFromScore={handleSelectFromScore}
+            onDoubleTapFromScore={handleDoubleTapFromScore}
+            onPlaybackBeatsChange={handlePlaybackBeatsChange}
+            onPlayerStateChange={setIsPlaying}
+            onPlayerReadyChange={setPlayerReady}
+            onProgressChange={(current, end) => setProgress({ current, end: Math.max(1, end) })}
+          />
+        </div>
+
+        {/* Draggable splitter bar & lower editor pane (collapsible like virtual keyboard) */}
+        {showEditor && (
+          <>
+            <div
+              className={`split-handle ${editorMode === 'edit' ? 'is-locked' : ''}`}
+              onPointerDown={handleSplitterPointerDown}
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="上下分屏调节把手"
+            >
+              <span className="split-grip" />
+            </div>
+
+            <div className="pane-bottom">
+              <SyncBar
+                selection={selection}
+                isTwoHandPiano={isTwoHandPiano}
+                solfegeMode={prefs.solfegeMode}
+                followHand={prefs.followHand}
+                canCloseEditor={editorMode === 'read'}
+                onToggleSolfegeMode={() =>
+                  updatePrefs({
+                    solfegeMode: prefs.solfegeMode === 'movable' ? 'fixed' : 'movable',
+                  })
+                }
+                onCycleFollowHand={cycleFollowHand}
+                onJumpToHandBeat={handleJumpToHandBeat}
+                onCloseEditor={() => updatePrefs({ editorVisible: false })}
+              />
+              <TextPane
+                value={draftAlphaTex}
+                editorMode={editorMode}
+                theme={prefs.theme}
+                selection={selection}
+                followHand={prefs.followHand}
+                diagnostics={diagnostics}
+                onChange={handleDraftChange}
+                onSelectFromText={handleSelectFromText}
+              />
+            </div>
+          </>
+        )}
+      </main>
+
+      {showKeyboard && (
+        <PianoKeyboard
+          rhBeats={rhHandBeats}
+          lhBeats={lhHandBeats}
+          primaryStaffIndex={primaryStaffIndex}
+          followHand={prefs.followHand}
+          scoreMidiRange={scoreMidiRange}
+          keySignature={currentKeySig}
+          autoCenter={prefs.keyboardAutoCenter}
+          onToggleAutoCenter={() =>
+            updatePrefs({ keyboardAutoCenter: !prefs.keyboardAutoCenter })
+          }
+          onClose={() => updatePrefs({ keyboardVisible: false })}
+          onPressKey={(midi) => scoreRef.current?.auditionPitches([midi], 560)}
+        />
+      )}
+
+      {editorMode === 'read' && (
+        <PracticeBar
+          isPlaying={isPlaying}
+          isReady={playerReady}
+          isTwoHandPiano={isTwoHandPiano}
+          tempoRate={prefs.tempoRate}
+          muteRh={muteRh}
+          muteLh={muteLh}
+          loopRange={loopRange}
+          currentBarIndex={currentBarIndex}
+          totalBars={syncIndex?.barCount ?? 0}
+          editorVisible={prefs.editorVisible}
+          keyboardVisible={prefs.keyboardVisible}
+          progressRatio={progress.current / progress.end}
+          onPlayPause={() => scoreRef.current?.playPause()}
+          onStepPrev={() => handleStepBeat(-1)}
+          onStepNext={() => handleStepBeat(1)}
+          onTempoRateChange={(rate) => updatePrefs({ tempoRate: rate })}
+          onToggleMuteRh={() => setMuteRh((v) => !v)}
+          onToggleMuteLh={() => setMuteLh((v) => !v)}
+          onLoopRangeChange={setLoopRange}
+          onToggleEditor={() => updatePrefs({ editorVisible: !prefs.editorVisible })}
+          onToggleKeyboard={() => updatePrefs({ keyboardVisible: !prefs.keyboardVisible })}
+        />
+      )}
+
+      <LibraryDrawer
+        open={libraryOpen}
+        scores={scores}
+        activeScoreId={activeScore?.id ?? null}
+        hasPresets={PRESET_SCORES.length > 0}
+        onClose={() => setLibraryOpen(false)}
+        onSelectScore={(id) => selectScoreById(id)}
+        onCreateBlank={() => void handleCreateBlank()}
+        onToggleFavorite={(id) => void handleToggleFavorite(id)}
+        onDeleteScore={(id) => void handleDeleteScore(id)}
+        onRestorePresets={() => void handleRestorePresets()}
+        onImportCandidates={(list) => void handleImportCandidates(list)}
+        onExportBackup={handleExportBackup}
+        onRestoreBackup={handleRestoreBackup}
+      />
+
+      <NotesDrawer
+        open={notesOpen}
+        scoreTitle={activeScore?.title ?? ''}
+        notesMarkdown={activeScore?.notesMarkdown ?? ''}
+        onClose={() => setNotesOpen(false)}
+        onSaveNotes={handleSaveNotes}
+      />
+    </div>
+  );
+}

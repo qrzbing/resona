@@ -1,0 +1,420 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { BackupPayload, ScoreRecord, UserPrefs } from '../types';
+import { PRESET_SCORES } from './presets';
+
+interface PianoBoardDB extends DBSchema {
+  scores: {
+    key: string;
+    value: ScoreRecord;
+    indexes: { 'by-updated': number };
+  };
+  meta: {
+    key: string;
+    value: unknown;
+  };
+}
+
+const DB_NAME = 'piano-board-db';
+const DB_VERSION = 1;
+const PREFS_KEY = 'user-prefs';
+const SEEDED_KEY = 'presets-seeded-v1';
+const SEEDED_PRESET_IDS_KEY = 'seeded-preset-ids-v2';
+const LS_SCORES_KEY = 'piano-board-fallback-scores-v1';
+const LS_PREFS_KEY = 'piano-board-fallback-prefs-v1';
+const LS_SEEDED_IDS_KEY = 'piano-board-seeded-preset-ids-v2';
+
+export const DEFAULT_PREFS: UserPrefs = {
+  theme: 'light',
+  layoutMode: 'page',
+  scoreScale: 0.9,
+  splitRatio: 0.52,
+  solfegeMode: 'movable',
+  followHand: 'auto',
+  keyboardVisible: false,
+  keyboardAutoCenter: true,
+  editorVisible: true,
+  masterVolume: 1,
+  activeScoreId: PRESET_SCORES[0]?.id ?? null,
+  tempoRate: 1,
+  iosMuteHintDismissed: false,
+};
+
+let dbPromise: Promise<IDBPDatabase<PianoBoardDB>> | null = null;
+let useFallbackStorage = false;
+let memoryScores: ScoreRecord[] = [...PRESET_SCORES];
+let memoryPrefs: UserPrefs = { ...DEFAULT_PREFS };
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+function readFallbackScores(): ScoreRecord[] {
+  try {
+    const raw = window.localStorage.getItem(LS_SCORES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ScoreRecord[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        memoryScores = parsed;
+      }
+    }
+  } catch {
+    // ignore localStorage failure
+  }
+  return sortScores(memoryScores);
+}
+
+function writeFallbackScores(list: ScoreRecord[]): void {
+  memoryScores = [...list];
+  try {
+    window.localStorage.setItem(LS_SCORES_KEY, JSON.stringify(memoryScores));
+  } catch {
+    // ignore
+  }
+}
+
+function readFallbackPrefs(): UserPrefs {
+  try {
+    const raw = window.localStorage.getItem(LS_PREFS_KEY);
+    if (raw) {
+      memoryPrefs = { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<UserPrefs>) };
+    }
+  } catch {
+    // ignore
+  }
+  return memoryPrefs;
+}
+
+function writeFallbackPrefs(prefs: UserPrefs): void {
+  memoryPrefs = { ...prefs };
+  try {
+    window.localStorage.setItem(LS_PREFS_KEY, JSON.stringify(memoryPrefs));
+  } catch {
+    // ignore
+  }
+}
+
+function sortScores(list: ScoreRecord[]): ScoreRecord[] {
+  return [...list].sort((a, b) => {
+    if (Boolean(a.favorite) !== Boolean(b.favorite)) {
+      return a.favorite ? -1 : 1;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
+async function getDb(): Promise<IDBPDatabase<PianoBoardDB> | null> {
+  if (useFallbackStorage || typeof indexedDB === 'undefined') {
+    useFallbackStorage = true;
+    return null;
+  }
+  if (!dbPromise) {
+    dbPromise = withTimeout(
+      openDB<PianoBoardDB>(DB_NAME, DB_VERSION, {
+        upgrade(db) {
+          if (!db.objectStoreNames.contains('scores')) {
+            const store = db.createObjectStore('scores', { keyPath: 'id' });
+            store.createIndex('by-updated', 'updatedAt');
+          }
+          if (!db.objectStoreNames.contains('meta')) {
+            db.createObjectStore('meta');
+          }
+        },
+      }),
+      2000,
+      'IndexedDB open',
+    );
+  }
+  try {
+    return await dbPromise;
+  } catch (err) {
+    console.warn('[db] IndexedDB unavailable, falling back to localStorage/memory:', err);
+    useFallbackStorage = true;
+    dbPromise = null;
+    return null;
+  }
+}
+
+export async function initLibrary(): Promise<{ scores: ScoreRecord[]; prefs: UserPrefs }> {
+  try {
+    const db = await getDb();
+    if (!db) {
+      let scores = readFallbackScores();
+      let seededIds: string[] = [];
+      try {
+        const rawIds = window.localStorage.getItem(LS_SEEDED_IDS_KEY);
+        if (rawIds) seededIds = JSON.parse(rawIds) as string[];
+      } catch {
+        // ignore
+      }
+      const seededSet = new Set(seededIds);
+      const existingMap = new Map(scores.map((s) => [s.id, s]));
+      let changed = false;
+      for (const preset of PRESET_SCORES) {
+        const existingItem = existingMap.get(preset.id);
+        if (!seededSet.has(preset.id) && !existingItem) {
+          existingMap.set(preset.id, preset);
+          changed = true;
+        } else if (
+          existingItem?.isPreset &&
+          (existingItem.updatedAt < preset.updatedAt || existingItem.presetKey !== preset.presetKey)
+        ) {
+          existingMap.set(preset.id, { ...preset, favorite: existingItem.favorite });
+          changed = true;
+        }
+        seededSet.add(preset.id);
+      }
+      if (changed) {
+        scores = sortScores(Array.from(existingMap.values()));
+        writeFallbackScores(scores);
+      }
+      try {
+        window.localStorage.setItem(LS_SEEDED_IDS_KEY, JSON.stringify(Array.from(seededSet)));
+      } catch {
+        // ignore
+      }
+      const prefs = readFallbackPrefs();
+      if (!prefs.activeScoreId || !scores.some((s) => s.id === prefs.activeScoreId)) {
+        prefs.activeScoreId = scores[0]?.id ?? null;
+      }
+      return { scores, prefs };
+    }
+
+    const seeded = await db.get('meta', SEEDED_KEY);
+    const seededIdsRaw = (await db.get('meta', SEEDED_PRESET_IDS_KEY)) as string[] | undefined;
+    const existing = await db.getAll('scores');
+    const seededSet = new Set<string>(seededIdsRaw ?? []);
+
+    if (!seeded && existing.length === 0) {
+      const tx = db.transaction(['scores', 'meta'], 'readwrite');
+      for (const preset of PRESET_SCORES) {
+        await tx.objectStore('scores').put(preset);
+        seededSet.add(preset.id);
+      }
+      await tx.objectStore('meta').put(true, SEEDED_KEY);
+      await tx.objectStore('meta').put(Array.from(seededSet), SEEDED_PRESET_IDS_KEY);
+      await tx.done;
+    } else {
+      // Seed newly added presets and silently refresh untouched built-in presets when updated
+      const existingById = new Map(existing.map((s) => [s.id, s]));
+      const toPut: ScoreRecord[] = [];
+      for (const preset of PRESET_SCORES) {
+        const prev = existingById.get(preset.id);
+        if (!seededSet.has(preset.id) && !prev) {
+          toPut.push(preset);
+        } else if (
+          prev?.isPreset &&
+          (prev.updatedAt < preset.updatedAt || prev.presetKey !== preset.presetKey)
+        ) {
+          toPut.push({ ...preset, favorite: prev.favorite });
+        }
+      }
+      if (toPut.length > 0 || !seededIdsRaw) {
+        const tx = db.transaction(['scores', 'meta'], 'readwrite');
+        for (const item of toPut) {
+          await tx.objectStore('scores').put(item);
+        }
+        for (const preset of PRESET_SCORES) {
+          seededSet.add(preset.id);
+        }
+        await tx.objectStore('meta').put(Array.from(seededSet), SEEDED_PRESET_IDS_KEY);
+        await tx.done;
+      }
+    }
+
+    const scores = await listScores();
+    const savedPrefs = (await db.get('meta', PREFS_KEY)) as Partial<UserPrefs> | undefined;
+    const prefs: UserPrefs = {
+      ...DEFAULT_PREFS,
+      ...(savedPrefs ?? {}),
+    };
+
+    if (!prefs.activeScoreId || !scores.some((s) => s.id === prefs.activeScoreId)) {
+      prefs.activeScoreId = scores[0]?.id ?? null;
+    }
+
+    return { scores, prefs };
+  } catch (err) {
+    console.warn('[db] initLibrary failed, using fallback:', err);
+    useFallbackStorage = true;
+    const scores = readFallbackScores();
+    const prefs = readFallbackPrefs();
+    return { scores, prefs };
+  }
+}
+
+export async function listScores(): Promise<ScoreRecord[]> {
+  const db = await getDb();
+  if (!db) return readFallbackScores();
+  const all = await db.getAll('scores');
+  return sortScores(all);
+}
+
+export async function saveScore(score: ScoreRecord): Promise<void> {
+  const updated = { ...score, updatedAt: Date.now() };
+  const db = await getDb();
+  if (!db) {
+    const cur = readFallbackScores();
+    const exists = cur.some((s) => s.id === updated.id);
+    writeFallbackScores(exists ? cur.map((s) => (s.id === updated.id ? updated : s)) : [updated, ...cur]);
+    return;
+  }
+  await db.put('scores', updated);
+}
+
+export async function deleteScore(id: string): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackScores(readFallbackScores().filter((s) => s.id !== id));
+    return;
+  }
+  await db.delete('scores', id);
+}
+
+export async function restorePresets(): Promise<ScoreRecord[]> {
+  const db = await getDb();
+  if (!db) {
+    const map = new Map(readFallbackScores().map((s) => [s.id, s]));
+    for (const preset of PRESET_SCORES) {
+      map.set(preset.id, { ...preset });
+    }
+    const next = sortScores(Array.from(map.values()));
+    writeFallbackScores(next);
+    return next;
+  }
+  const tx = db.transaction('scores', 'readwrite');
+  for (const preset of PRESET_SCORES) {
+    await tx.store.put({ ...preset });
+  }
+  await tx.done;
+  return listScores();
+}
+
+export async function savePrefs(prefs: UserPrefs): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackPrefs(prefs);
+    return;
+  }
+  await db.put('meta', prefs, PREFS_KEY);
+}
+
+export async function createBackupPayload(prefs: UserPrefs): Promise<BackupPayload> {
+  const scores = await listScores();
+  return {
+    schema: 'piano-board-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    prefs,
+    scores,
+  };
+}
+
+export function validateBackupPayload(raw: unknown): BackupPayload {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('备份文件格式无效：不是有效的 JSON 对象');
+  }
+  const obj = raw as Partial<BackupPayload>;
+  if (obj.schema !== 'piano-board-backup' || !Array.isArray(obj.scores)) {
+    throw new Error('备份文件格式无效：缺少 piano-board-backup 标识或曲谱列表');
+  }
+  const cleanScores: ScoreRecord[] = obj.scores
+    .filter(
+      (s): s is ScoreRecord =>
+        Boolean(s) && typeof s.id === 'string' && typeof s.alphaTex === 'string',
+    )
+    .map((s) => ({
+      id: s.id,
+      title: typeof s.title === 'string' && s.title.trim() ? s.title : '未命名曲谱',
+      alphaTex: s.alphaTex,
+      notesMarkdown: typeof s.notesMarkdown === 'string' ? s.notesMarkdown : '',
+      sourceFileName: s.sourceFileName,
+      isPreset: Boolean(s.isPreset),
+      presetKey: s.presetKey,
+      favorite: Boolean(s.favorite),
+      lastBarIndex: typeof s.lastBarIndex === 'number' ? s.lastBarIndex : undefined,
+      createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
+      updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
+    }));
+
+  return {
+    schema: 'piano-board-backup',
+    version: 1,
+    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    prefs: obj.prefs && typeof obj.prefs === 'object' ? obj.prefs : {},
+    scores: cleanScores,
+  };
+}
+
+export async function importBackupPayload(
+  payload: BackupPayload,
+  mode: 'merge' | 'overwrite',
+): Promise<{ scores: ScoreRecord[]; prefs: Partial<UserPrefs>; importedCount: number }> {
+  const db = await getDb();
+  if (!db) {
+    const map =
+      mode === 'overwrite' ? new Map<string, ScoreRecord>() : new Map(readFallbackScores().map((s) => [s.id, s]));
+    let importedCount = 0;
+    for (const incoming of payload.scores) {
+      const existing = map.get(incoming.id);
+      if (mode === 'merge' && existing && existing.updatedAt >= incoming.updatedAt) {
+        continue;
+      }
+      map.set(incoming.id, incoming);
+      importedCount += 1;
+    }
+    const next = sortScores(Array.from(map.values()));
+    writeFallbackScores(next);
+    if (mode === 'overwrite' && payload.prefs) {
+      writeFallbackPrefs({ ...readFallbackPrefs(), ...payload.prefs });
+    }
+    return { scores: next, prefs: payload.prefs ?? {}, importedCount };
+  }
+
+  const tx = db.transaction(['scores', 'meta'], 'readwrite');
+  const store = tx.objectStore('scores');
+
+  if (mode === 'overwrite') {
+    await store.clear();
+  }
+
+  let importedCount = 0;
+  for (const incoming of payload.scores) {
+    if (mode === 'merge') {
+      const existing = await store.get(incoming.id);
+      if (existing && existing.updatedAt >= incoming.updatedAt) {
+        continue;
+      }
+    }
+    await store.put(incoming);
+    importedCount += 1;
+  }
+
+  if (mode === 'overwrite' && payload.prefs) {
+    const existingPrefs = ((await tx.objectStore('meta').get(PREFS_KEY)) ??
+      DEFAULT_PREFS) as UserPrefs;
+    await tx.objectStore('meta').put({ ...existingPrefs, ...payload.prefs }, PREFS_KEY);
+  }
+
+  await tx.done;
+  const scores = await listScores();
+  return { scores, prefs: payload.prefs ?? {}, importedCount };
+}
+
+export function generateScoreId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `score-${crypto.randomUUID()}`;
+  }
+  return `score-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
