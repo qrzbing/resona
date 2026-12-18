@@ -334,8 +334,9 @@ export interface DownloadProgress {
 
 /**
  * Downloads a curated catalog SoundFont with streaming progress and AbortSignal support.
- * Uses the same-origin whitelisted proxy first (which tries mainland-China mirrors first
- * and handles CORS), falling back to ordered CORS-enabled mirrors on static-only hosts.
+ * Uses same-origin CDN asset first when available (e.g. pruned MuseScore 3 Grand Piano SF3),
+ * then the same-origin whitelisted proxy (which tries mainland-China mirrors first and handles
+ * CORS), and finally ordered CORS-enabled mirrors on static-only hosts.
  */
 export async function downloadCatalogSoundFont(
   item: SoundFontCatalogItem,
@@ -356,15 +357,32 @@ export async function downloadCatalogSoundFont(
   let resp: Response | null = null;
   let lastStatus = 0;
 
-  try {
-    const proxyResp = await fetch(proxyUrl, { signal, cache: 'no-store' });
-    if (proxyResp.ok) {
-      resp = proxyResp;
-    } else {
-      lastStatus = proxyResp.status;
+  if (item.sameOriginAsset) {
+    try {
+      const assetResp = await fetch(`${normalizedBase}${item.sameOriginAsset}`, { signal });
+      const ct = assetResp.headers.get('content-type') || '';
+      // Guard against SPA HTML fallback returning 200 text/html if asset is absent
+      if (assetResp.ok && !ct.includes('text/html')) {
+        resp = assetResp;
+      } else {
+        lastStatus = assetResp.status;
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
     }
-  } catch (err) {
-    if (signal?.aborted) throw err;
+  }
+
+  if (!resp) {
+    try {
+      const proxyResp = await fetch(proxyUrl, { signal, cache: 'no-store' });
+      if (proxyResp.ok) {
+        resp = proxyResp;
+      } else {
+        lastStatus = proxyResp.status;
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+    }
   }
 
   if (!resp && directCandidates.length > 0) {

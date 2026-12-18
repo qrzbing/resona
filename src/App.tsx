@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Loader2, Sparkles, X } from 'lucide-react';
 import type {
   ActiveSelection,
   BackupPayload,
@@ -33,7 +34,9 @@ import { BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
 import {
   BUILTIN_SOUNDFONT,
   BUILTIN_SOUNDFONT_ID,
+  DEFAULT_RECOMMENDED_SOUNDFONT_ID,
   findCatalogItem,
+  formatByteSize,
 } from './data/soundfontCatalog';
 import {
   findCompanionBeats,
@@ -180,8 +183,21 @@ export function App() {
   const [activeSfDownload, setActiveSfDownload] = useState<ActiveDownloadState | null>(null);
   const [sfStatusMsg, setSfStatusMsg] = useState<string | null>(null);
   const [sfErrorMsg, setSfErrorMsg] = useState<string | null>(null);
+  const [sfBanner, setSfBanner] = useState<
+    | null
+    | { kind: 'save-data' }
+    | { kind: 'downloading'; loaded: number; total: number }
+    | { kind: 'ready-while-playing'; id: string; name: string }
+    | { kind: 'switched'; name: string }
+    | { kind: 'failed' }
+  >(null);
   const sfDownloadAbortRef = useRef<AbortController | null>(null);
   const appliedSfIdRef = useRef<string>(BUILTIN_SOUNDFONT_ID);
+  const autoSfTriggeredRef = useRef(false);
+  const isAutoDownloadRef = useRef(false);
+  const sfBannerTimerRef = useRef<number | null>(null);
+  const isPlayingRef = useRef(false);
+  isPlayingRef.current = isPlaying;
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const [volumeToast, setVolumeToast] = useState<number | null>(null);
   const volumeToastTimerRef = useRef<number | null>(null);
@@ -316,11 +332,21 @@ export function App() {
     };
   }, [playerReady, prefsLoaded, prefs.activeSoundFontId, updatePrefs]);
 
-  // Cancel any in-flight soundfont download on unmount
+  // Cancel any in-flight soundfont download & toast timer on unmount
   useEffect(() => {
     return () => {
       sfDownloadAbortRef.current?.abort();
+      if (sfBannerTimerRef.current) window.clearTimeout(sfBannerTimerRef.current);
     };
+  }, []);
+
+  const showSwitchedToast = useCallback((name: string) => {
+    if (sfBannerTimerRef.current) window.clearTimeout(sfBannerTimerRef.current);
+    setSfBanner({ kind: 'switched', name });
+    sfBannerTimerRef.current = window.setTimeout(() => {
+      setSfBanner((cur) => (cur?.kind === 'switched' ? null : cur));
+      sfBannerTimerRef.current = null;
+    }, 3800);
   }, []);
 
   const clearSfFeedback = useCallback(() => {
@@ -336,7 +362,8 @@ export function App() {
         if (id === BUILTIN_SOUNDFONT_ID) {
           await scoreRef.current?.loadSoundFont(null);
           appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
-          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID, autoSoundFontDeclined: true });
+          setSfBanner(null);
           setSfStatusMsg(`已切换为「${BUILTIN_SOUNDFONT.name}」`);
           return;
         }
@@ -349,9 +376,10 @@ export function App() {
         }
         await scoreRef.current?.loadSoundFont(new Uint8Array(data));
         appliedSfIdRef.current = id;
-        updatePrefs({ activeSoundFontId: id });
+        updatePrefs({ activeSoundFontId: id, autoSoundFontDeclined: false });
         const meta = soundFontMetas.find((m) => m.id === id);
         const label = meta?.name ?? findCatalogItem(id)?.name ?? '外置钢琴音源';
+        setSfBanner((cur) => (cur?.kind === 'ready-while-playing' ? null : cur));
         setSfStatusMsg(`已启用「${label}」，点击上方「试听当前音色」即可感受变化`);
       } catch (err) {
         setSfErrorMsg(err instanceof Error ? err.message : '音源切换失败');
@@ -363,18 +391,32 @@ export function App() {
   );
 
   const handleDownloadCatalogSoundFont = useCallback(
-    async (item: SoundFontCatalogItem) => {
+    async (item: SoundFontCatalogItem, options?: { auto?: boolean }) => {
+      const isAuto = Boolean(options?.auto);
       clearSfFeedback();
+      if (sfBannerTimerRef.current) {
+        window.clearTimeout(sfBannerTimerRef.current);
+        sfBannerTimerRef.current = null;
+      }
       sfDownloadAbortRef.current?.abort();
       const controller = new AbortController();
       sfDownloadAbortRef.current = controller;
+      isAutoDownloadRef.current = isAuto;
       setActiveSfDownload({ id: item.id, loaded: 0, total: item.sizeBytes });
+      if (isAuto) {
+        setSfBanner({ kind: 'downloading', loaded: 0, total: item.sizeBytes });
+      } else {
+        setSfBanner(null);
+      }
 
       try {
         const buf = await downloadCatalogSoundFont(
           item,
           (progress) => {
             setActiveSfDownload({ id: item.id, loaded: progress.loaded, total: progress.total });
+            if (isAuto) {
+              setSfBanner({ kind: 'downloading', loaded: progress.loaded, total: progress.total });
+            }
           },
           controller.signal,
         );
@@ -396,37 +438,103 @@ export function App() {
         setSoundFontMetas(nextMetas);
         setActiveSfDownload(null);
 
+        // If this was a background auto-download and the user is currently playing,
+        // avoid interrupting playback — offer a one-click switch or auto-apply on pause.
+        if (isAuto && isPlayingRef.current) {
+          setSfBanner({ kind: 'ready-while-playing', id: item.id, name: item.shortName });
+          setSfStatusMsg(`「${item.name}」已下载完成，暂停播放后将自动切换`);
+          return;
+        }
+
         if (scoreRef.current && playerReady) {
           setSwitchingSfId(item.id);
           await scoreRef.current.loadSoundFont(new Uint8Array(buf));
           appliedSfIdRef.current = item.id;
         }
-        updatePrefs({ activeSoundFontId: item.id });
+        updatePrefs({ activeSoundFontId: item.id, autoSoundFontDeclined: false });
         setSfStatusMsg(`已下载并启用「${item.name}」（已缓存在本机，下次离线秒开）`);
+        if (isAuto) {
+          showSwitchedToast(item.shortName);
+        }
       } catch (err) {
         if (controller.signal.aborted) {
+          if (isAuto) {
+            setSfBanner(null);
+            updatePrefs({ autoSoundFontDeclined: true });
+          }
           setSfStatusMsg('已取消音源下载');
         } else {
+          if (isAuto) {
+            setSfBanner({ kind: 'failed' });
+          }
           setSfErrorMsg(
             err instanceof Error
               ? err.message
-              : '下载失败，请检查网络或点击「原链」手动下载后本地导入',
+              : '下载失败，请检查网络或点击「镜像原链」手动下载后本地导入',
           );
         }
       } finally {
         if (sfDownloadAbortRef.current === controller) {
           sfDownloadAbortRef.current = null;
+          isAutoDownloadRef.current = false;
         }
         setActiveSfDownload((cur) => (cur?.id === item.id ? null : cur));
         setSwitchingSfId((cur) => (cur === item.id ? null : cur));
       }
     },
-    [clearSfFeedback, playerReady, updatePrefs],
+    [clearSfFeedback, playerReady, showSwitchedToast, updatePrefs],
   );
 
+  // Progressive default upgrade (Option A): on first visit with built-in SONiVOX and no cached
+  // SoundFonts, automatically download the pruned MuseScore 3 Grand Piano SF3 in the background
+  // while letting users play immediately with the built-in soundfont.
+  useEffect(() => {
+    if (!playerReady || !prefsLoaded) return;
+    if (autoSfTriggeredRef.current) return;
+    if (prefs.autoSoundFontDeclined) return;
+    if (activeSoundFontId !== BUILTIN_SOUNDFONT_ID) return;
+    if (soundFontMetas.length > 0) return;
+    if (activeSfDownload || switchingSfId) return;
+
+    const rec = findCatalogItem(DEFAULT_RECOMMENDED_SOUNDFONT_ID);
+    if (!rec) return;
+
+    autoSfTriggeredRef.current = true;
+    const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (navConn?.saveData) {
+      setSfBanner({ kind: 'save-data' });
+      return;
+    }
+
+    void handleDownloadCatalogSoundFont(rec, { auto: true });
+  }, [
+    activeSfDownload,
+    activeSoundFontId,
+    handleDownloadCatalogSoundFont,
+    playerReady,
+    prefs.autoSoundFontDeclined,
+    prefsLoaded,
+    soundFontMetas.length,
+    switchingSfId,
+  ]);
+
+  // If background auto-download finished while user was playing, seamlessly switch once playback pauses
+  useEffect(() => {
+    if (isPlaying) return;
+    if (sfBanner?.kind !== 'ready-while-playing') return;
+    const { id, name } = sfBanner;
+    void handleSelectSoundFont(id).then(() => {
+      showSwitchedToast(name);
+    });
+  }, [isPlaying, sfBanner, handleSelectSoundFont, showSwitchedToast]);
+
   const handleCancelSoundFontDownload = useCallback(() => {
+    if (isAutoDownloadRef.current) {
+      updatePrefs({ autoSoundFontDeclined: true });
+      setSfBanner(null);
+    }
     sfDownloadAbortRef.current?.abort();
-  }, []);
+  }, [updatePrefs]);
 
   const handleImportLocalSoundFont = useCallback(
     async (file: File) => {
@@ -456,7 +564,8 @@ export function App() {
         await saveSoundFont(meta, buf);
         saved = true;
         setSoundFontMetas(await listSoundFontMetas());
-        updatePrefs({ activeSoundFontId: id });
+        updatePrefs({ activeSoundFontId: id, autoSoundFontDeclined: false });
+        setSfBanner(null);
         setSfStatusMsg(`已导入并启用「${displayName}」（预设：${info.pianoPresetName}）`);
       } catch (err) {
         if (saved) {
@@ -476,7 +585,8 @@ export function App() {
       clearSfFeedback();
       const target = soundFontMetas.find((m) => m.id === id);
       await deleteSoundFont(id);
-      setSoundFontMetas(await listSoundFontMetas());
+      const remaining = await listSoundFontMetas();
+      setSoundFontMetas(remaining);
 
       if (activeSoundFontId === id) {
         setSwitchingSfId(BUILTIN_SOUNDFONT_ID);
@@ -485,10 +595,14 @@ export function App() {
             await scoreRef.current.loadSoundFont(null);
           }
           appliedSfIdRef.current = BUILTIN_SOUNDFONT_ID;
-          updatePrefs({ activeSoundFontId: BUILTIN_SOUNDFONT_ID });
+          updatePrefs({
+            activeSoundFontId: BUILTIN_SOUNDFONT_ID,
+            autoSoundFontDeclined: true,
+          });
         } finally {
           setSwitchingSfId(null);
         }
+        setSfBanner(null);
         setSfStatusMsg(`已删除「${target?.name ?? '音源'}」缓存并切回内置轻量钢琴`);
       } else {
         setSfStatusMsg(`已删除「${target?.name ?? '音源'}」本地缓存`);
@@ -1119,6 +1233,128 @@ export function App() {
         }}
         onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
       />
+
+      {sfBanner && (
+        <div
+          className={`sf-auto-banner is-${sfBanner.kind}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="sf-auto-banner-inner">
+            <span className="sf-auto-banner-text">
+              {sfBanner.kind === 'downloading' && (
+                <>
+                  <Loader2 size={13} className="sf-spin" />
+                  <span>
+                    正在获取 MuseScore 3 高清钢琴{' '}
+                    {formatByteSize(sfBanner.loaded)} / {formatByteSize(sfBanner.total)} (
+                    {sfBanner.total > 0
+                      ? Math.min(100, Math.round((sfBanner.loaded / sfBanner.total) * 100))
+                      : 0}
+                    %) · 暂用基础音色
+                  </span>
+                </>
+              )}
+              {sfBanner.kind === 'ready-while-playing' && (
+                <>
+                  <Sparkles size={13} />
+                  <span>{sfBanner.name} 高清钢琴已就绪（暂停后自动切换）</span>
+                </>
+              )}
+              {sfBanner.kind === 'switched' && (
+                <>
+                  <Check size={13} />
+                  <span>已自动切换为 {sfBanner.name} 高清钢琴音色（已缓存，下次秒开）</span>
+                </>
+              )}
+              {sfBanner.kind === 'save-data' && (
+                <>
+                  <Sparkles size={13} />
+                  <span>省流模式 · 推荐下载 MuseScore 3 高清钢琴（14.4 MB，仅首次）</span>
+                </>
+              )}
+              {sfBanner.kind === 'failed' && (
+                <span>高清钢琴音色加载失败 · 当前使用基础音色</span>
+              )}
+            </span>
+
+            <span className="sf-auto-banner-actions">
+              {sfBanner.kind === 'downloading' && (
+                <button
+                  type="button"
+                  className="sf-banner-btn"
+                  onClick={handleCancelSoundFontDownload}
+                >
+                  取消
+                </button>
+              )}
+              {sfBanner.kind === 'ready-while-playing' && (
+                <button
+                  type="button"
+                  className="sf-banner-btn is-primary"
+                  onClick={() => {
+                    const { id, name } = sfBanner;
+                    void handleSelectSoundFont(id).then(() => showSwitchedToast(name));
+                  }}
+                >
+                  立即切换
+                </button>
+              )}
+              {(sfBanner.kind === 'save-data' || sfBanner.kind === 'failed') && (
+                <>
+                  <button
+                    type="button"
+                    className="sf-banner-btn is-primary"
+                    onClick={() => {
+                      const rec = findCatalogItem(DEFAULT_RECOMMENDED_SOUNDFONT_ID);
+                      if (rec) void handleDownloadCatalogSoundFont(rec, { auto: true });
+                    }}
+                  >
+                    {sfBanner.kind === 'failed' ? '重试' : '立即下载'}
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-banner-btn"
+                    onClick={() => {
+                      setSfBanner(null);
+                      if (sfBanner.kind === 'save-data') {
+                        updatePrefs({ autoSoundFontDeclined: true });
+                      }
+                    }}
+                    aria-label="关闭提示"
+                  >
+                    {sfBanner.kind === 'save-data' ? '暂不' : <X size={13} />}
+                  </button>
+                </>
+              )}
+              {sfBanner.kind === 'switched' && (
+                <button
+                  type="button"
+                  className="sf-banner-btn"
+                  onClick={() => setSfBanner(null)}
+                  aria-label="关闭提示"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </span>
+          </div>
+          {sfBanner.kind === 'downloading' && (
+            <div className="sf-auto-banner-bar" aria-hidden="true">
+              <div
+                className="sf-auto-banner-fill"
+                style={{
+                  width: `${
+                    sfBanner.total > 0
+                      ? Math.min(100, Math.round((sfBanner.loaded / sfBanner.total) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       <main ref={workspaceRef} className="workspace">
         <div

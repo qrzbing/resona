@@ -1856,6 +1856,94 @@ button {
   animation: sf-spin-anim 900ms linear infinite;
 }
 
+/* Slim progressive SoundFont auto-upgrade banner under TopBar */
+.sf-auto-banner {
+  position: relative;
+  flex: 0 0 auto;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.sf-auto-banner.is-switched {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-bottom-color: color-mix(in srgb, var(--ok) 25%, transparent);
+}
+
+.sf-auto-banner.is-ready-while-playing {
+  background: var(--rh-bg);
+  color: var(--accent);
+}
+
+.sf-auto-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  min-height: 30px;
+}
+
+.sf-auto-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.sf-auto-banner-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sf-auto-banner-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sf-banner-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sf-banner-btn.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.sf-auto-banner-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: transparent;
+}
+
+.sf-auto-banner-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
 @media (max-width: 400px) {
   .practice-bar {
     padding: 5px 5px;

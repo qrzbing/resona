@@ -17,6 +17,7 @@ export interface SoundFontCatalogItem {
   recommended?: boolean;
   description: string;
   downloadUrl: string;
+  sameOriginAsset?: string;
   mirrorUrls?: string[];
   corsMirrorUrls?: string[];
   sourceLabel: string;
@@ -63,6 +64,7 @@ export interface UserPrefs {
   activeScoreId: string | null;
   tempoRate: number; // 0.5 - 1.25
   activeSoundFontId?: string;
+  autoSoundFontDeclined?: boolean;
   iosMuteHintDismissed?: boolean;
 }
 

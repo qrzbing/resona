@@ -56,7 +56,7 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,woff,otf,ttf,sf2}'],
-        globIgnores: ['**/sonivox.sf3'],
+        globIgnores: ['**/sonivox.sf3', '**/musescore-piano.sf3'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//],
       },

@@ -2,6 +2,7 @@ import rawCatalog from './soundfontCatalog.json';
 import type { SoundFontCatalogItem } from '../types';
 
 export const BUILTIN_SOUNDFONT_ID = 'builtin-sonivox';
+export const DEFAULT_RECOMMENDED_SOUNDFONT_ID = 'musescore-general';
 
 export const BUILTIN_SOUNDFONT = {
   id: BUILTIN_SOUNDFONT_ID,
