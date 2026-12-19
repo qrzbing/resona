@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { BackupPayload, ScoreRecord, SoundFontMeta, UserPrefs } from '../types';
+import type { BackupPayload, MidiPrefs, ScoreRecord, SoundFontMeta, UserPrefs } from '../types';
 import { PRESET_SCORES } from './presets';
 import { BUILTIN_SOUNDFONT_ID } from './soundfontCatalog';
 
@@ -32,6 +32,17 @@ const LS_SCORES_KEY = 'piano-board-fallback-scores-v1';
 const LS_PREFS_KEY = 'piano-board-fallback-prefs-v1';
 const LS_SEEDED_IDS_KEY = 'piano-board-seeded-preset-ids-v2';
 
+export const DEFAULT_MIDI_PREFS: MidiPrefs = {
+  midiOutEnabled: false,
+  midiOutDeviceId: null,
+  midiOutChannel: 1,
+  midiOutVelocityScale: 0.85,
+  midiOutSustainMode: 'note-extend',
+  midiInEnabled: true,
+  midiInDeviceId: null,
+  midiInPlayLocalSound: false,
+};
+
 export const DEFAULT_PREFS: UserPrefs = {
   theme: 'light',
   layoutMode: 'page',
@@ -47,6 +58,9 @@ export const DEFAULT_PREFS: UserPrefs = {
   tempoRate: 1,
   activeSoundFontId: BUILTIN_SOUNDFONT_ID,
   iosMuteHintDismissed: false,
+  countInEnabled: false,
+  metronomeEnabled: false,
+  midi: DEFAULT_MIDI_PREFS,
 };
 
 let dbPromise: Promise<IDBPDatabase<PianoBoardDB>> | null = null;

@@ -8,6 +8,7 @@ import type {
   EditorMode,
   FollowHandMode,
   LoopRange,
+  MidiPrefs,
   ScoreRecord,
   SoundFontCatalogItem,
   SoundFontMeta,
@@ -15,6 +16,7 @@ import type {
   UserPrefs,
 } from './types';
 import {
+  DEFAULT_MIDI_PREFS,
   DEFAULT_PREFS,
   createBackupPayload,
   deleteScore,
@@ -50,6 +52,13 @@ import {
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
 import { LivePianoEngine } from './engine/livePianoAudio';
+import { MetronomeClicker } from './engine/metronomeAudio';
+import {
+  WebMidiController,
+  isVirtualLoopbackPort,
+  pickPreferredOutputPort,
+  type MidiSnapshot,
+} from './engine/webMidi';
 import {
   decodeScoreShareInput,
   hasShareHash,
@@ -62,6 +71,7 @@ import { TextPane } from './components/TextPane';
 import { PianoKeyboard, type ActiveHandBeat } from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
 import { LibraryDrawer } from './components/LibraryDrawer';
+import { MidiDrawer } from './components/MidiDrawer';
 import { NotesDrawer } from './components/NotesDrawer';
 import { ShareSheet } from './components/ShareSheet';
 import { SoundFontDrawer, type ActiveDownloadState } from './components/SoundFontDrawer';
@@ -197,7 +207,24 @@ export function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [soundFontOpen, setSoundFontOpen] = useState(false);
+  const [midiOpen, setMidiOpen] = useState(false);
   const [shareTarget, setShareTarget] = useState<ScoreRecord | null>(null);
+  const [isDualChannelMidi, setIsDualChannelMidi] = useState(false);
+  const [midiInputNotes, setMidiInputNotes] = useState<number[]>([]);
+  const [midiInputSustain, setMidiInputSustain] = useState(false);
+  const midiInputSetRef = useRef<Set<number>>(new Set());
+  const midiCtrlRef = useRef<WebMidiController | null>(null);
+  if (!midiCtrlRef.current) {
+    midiCtrlRef.current = new WebMidiController();
+  }
+  const [midiSnapshot, setMidiSnapshot] = useState<MidiSnapshot>(() =>
+    midiCtrlRef.current!.getSnapshot(),
+  );
+  const metronomeRef = useRef<MetronomeClicker | null>(null);
+  if (!metronomeRef.current) {
+    metronomeRef.current = new MetronomeClicker();
+  }
+  const autoMidiReconnectRef = useRef(false);
   const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
   const [shareBannerNotice, setShareBannerNotice] = useState<
     null | { kind: 'saved' | 'error'; text: string }
@@ -324,6 +351,37 @@ export function App() {
 
   const activeSoundFontId = prefs.activeSoundFontId || BUILTIN_SOUNDFONT_ID;
   const showKeyboard = prefs.keyboardVisible && editorMode === 'read';
+  const countInEnabled = Boolean(prefs.countInEnabled);
+  const metronomeEnabled = Boolean(prefs.metronomeEnabled);
+
+  const midiPrefs: MidiPrefs = useMemo(
+    () => ({ ...DEFAULT_MIDI_PREFS, ...(prefs.midi ?? {}) }),
+    [prefs.midi],
+  );
+  const midiPrefsRef = useRef<MidiPrefs>(midiPrefs);
+  midiPrefsRef.current = midiPrefs;
+
+  const updateMidiPrefs = useCallback(
+    (patch: Partial<MidiPrefs>) => {
+      setPrefs((prev) => {
+        const mergedMidi: MidiPrefs = { ...DEFAULT_MIDI_PREFS, ...(prev.midi ?? {}), ...patch };
+        const next: UserPrefs = { ...prev, midi: mergedMidi };
+        void savePrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const selectedMidiOutPort = useMemo(
+    () =>
+      midiSnapshot.outputs.find((p) => p.id === midiPrefs.midiOutDeviceId) ??
+      pickPreferredOutputPort(midiSnapshot.outputs),
+    [midiSnapshot.outputs, midiPrefs.midiOutDeviceId],
+  );
+  const isMidiOutActive = Boolean(midiPrefs.midiOutEnabled && selectedMidiOutPort);
+  const isMidiOutActiveRef = useRef(isMidiOutActive);
+  isMidiOutActiveRef.current = isMidiOutActive;
 
   const getLivePiano = useCallback((): LivePianoEngine => {
     if (!livePianoRef.current) {
@@ -332,15 +390,136 @@ export function App() {
     return livePianoRef.current;
   }, []);
 
-  // Keep live polyphonic piano engine volume synced with user masterVolume
+  // Keep live polyphonic piano engine & metronome volumes synced with masterVolume
   useEffect(() => {
-    livePianoRef.current?.setVolume(prefs.masterVolume ?? 1);
+    const vol = prefs.masterVolume ?? 1;
+    livePianoRef.current?.setVolume(vol);
+    metronomeRef.current?.setVolume(vol);
   }, [prefs.masterVolume]);
 
-  // Lazily warm live polyphonic piano engine with the active SoundFont ONLY while
-  // the virtual keyboard is open, and release decoded PCM buffers when it closes.
+  // Subscribe to Web MIDI hotplug state and wire real-time MIDI In -> keyboard + optional local sound
   useEffect(() => {
-    if (!showKeyboard) {
+    const ctrl = midiCtrlRef.current!;
+    ctrl.setInputCallbacks({
+      onNoteOn: (midi, vel) => {
+        midiInputSetRef.current.add(midi);
+        setMidiInputNotes(Array.from(midiInputSetRef.current).sort((a, b) => a - b));
+        if (midiPrefsRef.current.midiInPlayLocalSound) {
+          const engine = getLivePiano();
+          engine.unlock();
+          engine.noteOn(midi, Math.max(0.15, vel));
+        }
+      },
+      onNoteOff: (midi) => {
+        midiInputSetRef.current.delete(midi);
+        setMidiInputNotes(Array.from(midiInputSetRef.current).sort((a, b) => a - b));
+        if (midiPrefsRef.current.midiInPlayLocalSound) {
+          livePianoRef.current?.noteOff(midi);
+        }
+      },
+      onSustainChange: (pressed) => {
+        setMidiInputSustain(pressed);
+        if (midiPrefsRef.current.midiInPlayLocalSound) {
+          livePianoRef.current?.setSustain(pressed);
+        }
+      },
+    });
+
+    const unsub = ctrl.subscribe((snap) => {
+      setMidiSnapshot(snap);
+      // Auto-select preferred physical piano output (skipping Linux "Midi Through" / Windows GS Wavetable),
+      // and upgrade automatically if the currently saved device was a virtual loopback port while a real piano is connected.
+      if (snap.outputs.length > 0) {
+        const curSaved = snap.outputs.find((o) => o.id === midiPrefsRef.current.midiOutDeviceId);
+        const preferred = pickPreferredOutputPort(snap.outputs);
+        const shouldAutoSelect =
+          !curSaved ||
+          (isVirtualLoopbackPort(curSaved.name) &&
+            preferred !== null &&
+            !isVirtualLoopbackPort(preferred.name));
+        if (shouldAutoSelect && preferred) {
+          updateMidiPrefs({
+            midiOutDeviceId: preferred.id,
+            midiOutChannel: preferred.isRolandSuperNatural
+              ? 4
+              : midiPrefsRef.current.midiOutChannel,
+          });
+        }
+      }
+      if (snap.inputs.length === 0 && midiInputSetRef.current.size > 0) {
+        midiInputSetRef.current.clear();
+        setMidiInputNotes([]);
+        setMidiInputSustain(false);
+      }
+    });
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        ctrl.releaseAllTrackedNotes();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      unsub();
+      ctrl.dispose();
+      metronomeRef.current?.dispose();
+    };
+  }, [getLivePiano, updateMidiPrefs]);
+
+  // Sync MIDI Out & MIDI In configurations to controller
+  useEffect(() => {
+    midiCtrlRef.current?.setOutputConfig({
+      enabled: midiPrefs.midiOutEnabled,
+      deviceId: midiPrefs.midiOutDeviceId,
+      channel: midiPrefs.midiOutChannel,
+      velocityScale: midiPrefs.midiOutVelocityScale,
+      sustainMode: midiPrefs.midiOutSustainMode,
+      muteRh,
+      muteLh,
+      isDualChannel: isDualChannelMidi,
+    });
+  }, [
+    midiPrefs.midiOutEnabled,
+    midiPrefs.midiOutDeviceId,
+    midiPrefs.midiOutChannel,
+    midiPrefs.midiOutVelocityScale,
+    midiPrefs.midiOutSustainMode,
+    muteRh,
+    muteLh,
+    isDualChannelMidi,
+  ]);
+
+  useEffect(() => {
+    midiCtrlRef.current?.setInputConfig({
+      enabled: midiPrefs.midiInEnabled,
+      deviceId: midiPrefs.midiInDeviceId,
+    });
+    if (!midiPrefs.midiInEnabled && midiInputSetRef.current.size > 0) {
+      midiInputSetRef.current.clear();
+      setMidiInputNotes([]);
+      setMidiInputSustain(false);
+    }
+  }, [midiPrefs.midiInEnabled, midiPrefs.midiInDeviceId]);
+
+  // Silently reconnect Web MIDI on reload if user had previously enabled MIDI Out
+  useEffect(() => {
+    if (!prefsLoaded || autoMidiReconnectRef.current) return;
+    if (midiPrefs.midiOutEnabled && midiSnapshot.supported && midiSnapshot.status === 'idle') {
+      autoMidiReconnectRef.current = true;
+      void midiCtrlRef.current?.connect();
+    }
+  }, [prefsLoaded, midiPrefs.midiOutEnabled, midiSnapshot.supported, midiSnapshot.status]);
+
+  const needLivePianoBank =
+    (showKeyboard && !isMidiOutActive) ||
+    (midiPrefs.midiInEnabled && midiPrefs.midiInPlayLocalSound && midiSnapshot.inputs.length > 0);
+
+  // Lazily warm live polyphonic piano engine with the active SoundFont ONLY while needed,
+  // and release decoded PCM buffers when closed to keep memory lean.
+  useEffect(() => {
+    if (!needLivePianoBank) {
       livePianoRef.current?.unload();
       return;
     }
@@ -385,10 +564,13 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [showKeyboard, prefsLoaded, activeSoundFontId, soundFontMetas, getLivePiano, prefs.masterVolume]);
+  }, [needLivePianoBank, prefsLoaded, activeSoundFontId, soundFontMetas, getLivePiano, prefs.masterVolume]);
 
   const handleLiveNoteOn = useCallback(
     (midi: number, velocity = 0.78) => {
+      if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOn(midi, velocity)) {
+        return;
+      }
       scoreRef.current?.remindIosAudio();
       const engine = getLivePiano();
       engine.unlock();
@@ -398,11 +580,17 @@ export function App() {
   );
 
   const handleLiveNoteOff = useCallback((midi: number) => {
+    if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOff(midi)) {
+      return;
+    }
     livePianoRef.current?.noteOff(midi);
   }, []);
 
   const handleLiveSustainChange = useCallback(
     (enabled: boolean) => {
+      if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveSustain(enabled)) {
+        return;
+      }
       const engine = getLivePiano();
       engine.unlock();
       engine.setSustain(enabled);
@@ -411,6 +599,7 @@ export function App() {
   );
 
   const handleLiveReleaseAll = useCallback(() => {
+    midiCtrlRef.current?.releaseAllTrackedNotes();
     livePianoRef.current?.releaseAll();
   }, []);
 
@@ -1004,6 +1193,9 @@ export function App() {
         }
       }
       if (midis.length > 0) {
+        if (isMidiOutActiveRef.current && midiCtrlRef.current?.auditionPitches(midis, 520)) {
+          return;
+        }
         scoreRef.current?.auditionPitches(midis, 520);
       }
     },
@@ -1029,6 +1221,7 @@ export function App() {
   // Double tap on staff -> start continuous playback from that beat
   const handleDoubleTapFromScore = useCallback(
     (beatKey: string, tick: number) => {
+      metronomeRef.current?.unlock();
       if (syncIndex) {
         const beat = syncIndex.beatByKey.get(beatKey);
         if (beat) {
@@ -1205,7 +1398,14 @@ export function App() {
   // Read-mode keyboard shortcuts:
   // Space = Play/Pause, ArrowLeft/Right = Prev/Next bar, ArrowUp/Down = Volume (while playing)
   useEffect(() => {
-    if (editorMode !== 'read' || libraryOpen || notesOpen || soundFontOpen || Boolean(shareTarget)) {
+    if (
+      editorMode !== 'read' ||
+      libraryOpen ||
+      notesOpen ||
+      soundFontOpen ||
+      midiOpen ||
+      Boolean(shareTarget)
+    ) {
       return;
     }
 
@@ -1226,6 +1426,7 @@ export function App() {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) {
+          metronomeRef.current?.unlock();
           scoreRef.current?.playPause();
         }
         return;
@@ -1254,7 +1455,17 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [editorMode, libraryOpen, notesOpen, soundFontOpen, shareTarget, isPlaying, handleStepBar, adjustVolume]);
+  }, [
+    editorMode,
+    libraryOpen,
+    notesOpen,
+    soundFontOpen,
+    midiOpen,
+    shareTarget,
+    isPlaying,
+    handleStepBar,
+    adjustVolume,
+  ]);
 
   // Draggable split divider between ScorePane and TextPane
   const handleSplitterPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1504,11 +1715,19 @@ export function App() {
         hasNotes={Boolean(displayedScore?.notesMarkdown?.trim())}
         hasCustomSoundFont={activeSoundFontId !== BUILTIN_SOUNDFONT_ID}
         activeSoundFontName={activeSoundFontName}
+        midiActive={isMidiOutActive}
+        midiConnectedCount={midiSnapshot.outputs.length + midiSnapshot.inputs.length}
         isSharedPreview={Boolean(sharedPreview)}
         onOpenLibrary={() => setLibraryOpen(true)}
         onOpenSoundFonts={() => {
           clearSfFeedback();
           setSoundFontOpen(true);
+        }}
+        onOpenMidi={() => {
+          setMidiOpen(true);
+          if (midiSnapshot.supported && midiSnapshot.status === 'idle') {
+            void midiCtrlRef.current?.connect();
+          }
         }}
         onOpenNotes={() => setNotesOpen(true)}
         onOpenShare={() => {
@@ -1758,6 +1977,14 @@ export function App() {
             volumeToast={volumeToast}
             muteRh={muteRh}
             muteLh={muteLh}
+            muteInternalSynth={isMidiOutActive}
+            countInEnabled={countInEnabled}
+            metronomeEnabled={metronomeEnabled}
+            midiOutActiveLabel={
+              isMidiOutActive && selectedMidiOutPort
+                ? `${selectedMidiOutPort.name} · Ch ${midiPrefs.midiOutChannel}`
+                : null
+            }
             loopRange={loopRange}
             isEditMode={editorMode === 'edit'}
             hasSyntaxError={hasSyntaxError}
@@ -1771,6 +1998,16 @@ export function App() {
             onPlayerStateChange={setIsPlaying}
             onPlayerReadyChange={setPlayerReady}
             onProgressChange={(current, end) => setProgress({ current, end: Math.max(1, end) })}
+            onDualChannelChange={setIsDualChannelMidi}
+            onMidiEventsPlayed={(events) => {
+              midiCtrlRef.current?.handlePlaybackMidiEvents(events);
+            }}
+            onMetronomeClick={(beatIdx, isCountIn) => {
+              metronomeRef.current?.playClick(beatIdx === 0, isCountIn);
+            }}
+            onPlaybackReset={() => {
+              midiCtrlRef.current?.releaseAllTrackedNotes();
+            }}
           />
         </div>
 
@@ -1822,12 +2059,14 @@ export function App() {
         <PianoKeyboard
           rhBeats={rhHandBeats}
           lhBeats={lhHandBeats}
+          externalMidis={midiInputNotes}
+          externalSustain={midiInputSustain}
           primaryStaffIndex={primaryStaffIndex}
           followHand={prefs.followHand}
           scoreMidiRange={scoreMidiRange}
           keySignature={currentKeySig}
           autoCenter={prefs.keyboardAutoCenter}
-          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen && !shareTarget}
+          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen && !midiOpen && !shareTarget}
           onToggleAutoCenter={() =>
             updatePrefs({ keyboardAutoCenter: !prefs.keyboardAutoCenter })
           }
@@ -1845,6 +2084,8 @@ export function App() {
           isReady={playerReady}
           isTwoHandPiano={isTwoHandPiano}
           tempoRate={prefs.tempoRate}
+          countInEnabled={countInEnabled}
+          metronomeEnabled={metronomeEnabled}
           muteRh={muteRh}
           muteLh={muteLh}
           loopRange={loopRange}
@@ -1853,10 +2094,15 @@ export function App() {
           editorVisible={prefs.editorVisible}
           keyboardVisible={prefs.keyboardVisible}
           progressRatio={progress.current / progress.end}
-          onPlayPause={() => scoreRef.current?.playPause()}
+          onPlayPause={() => {
+            metronomeRef.current?.unlock();
+            scoreRef.current?.playPause();
+          }}
           onStepPrev={() => handleStepBeat(-1)}
           onStepNext={() => handleStepBeat(1)}
           onTempoRateChange={(rate) => updatePrefs({ tempoRate: rate })}
+          onToggleCountIn={() => updatePrefs({ countInEnabled: !countInEnabled })}
+          onToggleMetronome={() => updatePrefs({ metronomeEnabled: !metronomeEnabled })}
           onToggleMuteRh={() => setMuteRh((v) => !v)}
           onToggleMuteLh={() => setMuteLh((v) => !v)}
           onLoopRangeChange={setLoopRange}
@@ -1896,6 +2142,30 @@ export function App() {
       />
 
       <ShareSheet score={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <MidiDrawer
+        open={midiOpen}
+        snapshot={midiSnapshot}
+        midiPrefs={midiPrefs}
+        countInEnabled={countInEnabled}
+        metronomeEnabled={metronomeEnabled}
+        liveInputMidis={midiInputNotes}
+        liveInputSustain={midiInputSustain}
+        keySignature={currentKeySig}
+        onClose={() => setMidiOpen(false)}
+        onConnect={async () => {
+          await midiCtrlRef.current?.connect();
+        }}
+        onUpdateMidiPrefs={updateMidiPrefs}
+        onToggleCountIn={() => updatePrefs({ countInEnabled: !countInEnabled })}
+        onToggleMetronome={() => updatePrefs({ metronomeEnabled: !metronomeEnabled })}
+        onTestOutput={() => {
+          midiCtrlRef.current?.playTestArpeggio();
+        }}
+        onPanic={() => {
+          midiCtrlRef.current?.sendPanic();
+        }}
+      />
 
       <SoundFontDrawer
         open={soundFontOpen}

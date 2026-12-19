@@ -8,6 +8,7 @@ import {
   Repeat,
   SkipBack,
   SkipForward,
+  Timer,
   Volume2,
   VolumeX,
   X,
@@ -19,6 +20,8 @@ interface PracticeBarProps {
   isReady: boolean;
   isTwoHandPiano: boolean;
   tempoRate: number;
+  countInEnabled: boolean;
+  metronomeEnabled: boolean;
   muteRh: boolean;
   muteLh: boolean;
   loopRange: LoopRange | null;
@@ -31,6 +34,8 @@ interface PracticeBarProps {
   onStepPrev: () => void;
   onStepNext: () => void;
   onTempoRateChange: (rate: number) => void;
+  onToggleCountIn: () => void;
+  onToggleMetronome: () => void;
   onToggleMuteRh: () => void;
   onToggleMuteLh: () => void;
   onLoopRangeChange: (range: LoopRange | null) => void;
@@ -45,6 +50,8 @@ export function PracticeBar({
   isReady,
   isTwoHandPiano,
   tempoRate,
+  countInEnabled,
+  metronomeEnabled,
   muteRh,
   muteLh,
   loopRange,
@@ -57,6 +64,8 @@ export function PracticeBar({
   onStepPrev,
   onStepNext,
   onTempoRateChange,
+  onToggleCountIn,
+  onToggleMetronome,
   onToggleMuteRh,
   onToggleMuteLh,
   onLoopRangeChange,
@@ -118,6 +127,28 @@ export function PracticeBar({
                 {Math.round(rate * 100)}%
               </button>
             ))}
+          </div>
+          <div className="popover-divider" />
+          <div className="popover-chips">
+            <button
+              type="button"
+              className={`chip-btn ${countInEnabled ? 'is-active' : ''}`}
+              onClick={onToggleCountIn}
+              aria-pressed={countInEnabled}
+              title="播放前先打 1 小节预备拍，方便双手就位"
+            >
+              <Timer size={12} />
+              <span>预备拍{countInEnabled ? '：开' : ''}</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-btn ${metronomeEnabled ? 'is-active' : ''}`}
+              onClick={onToggleMetronome}
+              aria-pressed={metronomeEnabled}
+              title="播放全程打拍（首拍重音）"
+            >
+              <span>节拍器{metronomeEnabled ? '：开' : ''}</span>
+            </button>
           </div>
         </div>
       )}
@@ -224,12 +255,17 @@ export function PracticeBar({
         <div className="practice-group practice-controls">
           <button
             type="button"
-            className={`ctrl-pill ${popover === 'tempo' || tempoRate !== 1 ? 'is-active' : ''}`}
+            className={`ctrl-pill ${
+              popover === 'tempo' || tempoRate !== 1 || countInEnabled || metronomeEnabled
+                ? 'is-active'
+                : ''
+            }`}
             onClick={() => setPopover((p) => (p === 'tempo' ? 'none' : 'tempo'))}
-            title="调整播放速度"
+            title="调整播放速度、预备拍与节拍器"
           >
             <Gauge size={14} />
             <span>{Math.round(tempoRate * 100)}%</span>
+            {(countInEnabled || metronomeEnabled) && <i className="pill-sub-dot" aria-hidden="true" />}
           </button>
 
           <button

@@ -2,6 +2,7 @@ import * as alphaTab from '@coderline/alphatab';
 
 export const RH_CHANNELS = [0, 1] as const;
 export const LH_CHANNELS = [2, 3] as const;
+export const ALPHATAB_METRONOME_CHANNEL = 16;
 
 /**
  * Clones a 1-track, 2-staff piano score into a temporary 2-track score so that
@@ -200,11 +201,14 @@ export function applySustainPedalToMidi(
       const tOn = onEv.tick;
       const tOff = offEv.tick;
 
-      // Find a sustain span covering the note's release
+      // Find a sustain span covering the note's release.
+      // Exclude a note from an earlier bar whose NoteOff coincides with a fresh re-pedal start
+      // (tOn < sp.startTick - 24 && tOff <= sp.startTick), so harmony changes cleanly at barlines.
       let targetOff = tOff;
       for (const sp of spans) {
         if (sp.startTick > tOff) break;
-        if (tOff >= sp.startTick - 24 && tOff < sp.endTick && tOn < sp.endTick) {
+        const caughtByPedal = tOff > sp.startTick || tOn >= sp.startTick - 24;
+        if (caughtByPedal && tOff < sp.endTick && tOn < sp.endTick) {
           targetOff = Math.max(targetOff, sp.endTick);
         }
       }
@@ -293,16 +297,44 @@ export function patchMidiFileForDualHand(
 
 /**
  * Applies live RH / LH mute states to alphaTab's synthesizer channels
- * without interrupting ongoing playback.
+ * without interrupting ongoing playback. When external MIDI Out is active,
+ * mutes all internal score channels (0..3) while keeping alphaTab's playback
+ * clock and `midiEventsPlayed` stream running. Always mutes alphaTab's internal
+ * SoundFont metronome channel (16) so our Web Audio woodblock clicker has sole
+ * control regardless of whether the loaded SoundFont has Bank 128 percussion.
  */
 export function applyHandMuteState(
   api: alphaTab.AlphaTabApi | null,
   isDualChannel: boolean,
   muteRh: boolean,
   muteLh: boolean,
+  muteAllInternal = false,
 ): void {
   const player = api?.player;
-  if (!player || !isDualChannel) return;
+  if (!player) return;
+
+  // Keep alphaTab's Bank-128 SoundFont metronome muted (we synthesize crisp clicks via Web Audio)
+  player.setChannelMute(ALPHATAB_METRONOME_CHANNEL, true);
+
+  if (muteAllInternal) {
+    for (const ch of RH_CHANNELS) {
+      player.setChannelVolume(ch, 1);
+      player.setChannelMute(ch, true);
+    }
+    for (const ch of LH_CHANNELS) {
+      player.setChannelVolume(ch, 1);
+      player.setChannelMute(ch, true);
+    }
+    return;
+  }
+
+  if (!isDualChannel) {
+    for (const ch of RH_CHANNELS) {
+      player.setChannelVolume(ch, 1);
+      player.setChannelMute(ch, false);
+    }
+    return;
+  }
 
   for (const ch of RH_CHANNELS) {
     player.setChannelVolume(ch, 1);

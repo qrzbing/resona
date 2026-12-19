@@ -13,6 +13,8 @@ export interface ActiveHandBeat {
 interface PianoKeyboardProps {
   rhBeats: ActiveHandBeat[];
   lhBeats: ActiveHandBeat[];
+  externalMidis?: number[];
+  externalSustain?: boolean;
   primaryStaffIndex: number; // 0 = RH, 1 = LH
   followHand: FollowHandMode;
   scoreMidiRange: { min: number; max: number } | null;
@@ -122,6 +124,8 @@ function buildKeyboardLayout(
 export function PianoKeyboard({
   rhBeats,
   lhBeats,
+  externalMidis = [],
+  externalSustain = false,
   primaryStaffIndex,
   followHand,
   scoreMidiRange,
@@ -437,7 +441,6 @@ export function PianoKeyboard({
     return s;
   }, [lhBeats]);
 
-  const pressedSet = useMemo(() => new Set(pressedMidis), [pressedMidis]);
 
   const scrollToMidis = useCallback(
     (midis: number[], behavior: ScrollBehavior = 'smooth') => {
@@ -629,12 +632,20 @@ export function PianoKeyboard({
     onSustainChange(next);
   };
 
+  const combinedPressedMidis = useMemo(() => {
+    if (externalMidis.length === 0) return pressedMidis;
+    if (pressedMidis.length === 0) return externalMidis;
+    return Array.from(new Set([...pressedMidis, ...externalMidis])).sort((a, b) => a - b);
+  }, [pressedMidis, externalMidis]);
+
+  const combinedPressedSet = useMemo(() => new Set(combinedPressedMidis), [combinedPressedMidis]);
+
   const getKeyClass = (midi: number, base: string) => {
     const isRh = rhSet.has(midi);
     const isLh = lhSet.has(midi);
     const isRhStrike = isRh && rhStrike.active && rhStrike.midis.has(midi);
     const isLhStrike = isLh && lhStrike.active && lhStrike.midis.has(midi);
-    const isPressed = pressedSet.has(midi);
+    const isPressed = combinedPressedSet.has(midi);
 
     const parts = [base];
     if (isRh && isLh) parts.push('is-both');
@@ -653,10 +664,12 @@ export function PianoKeyboard({
   };
 
   const pressedLabel = useMemo(() => {
-    if (pressedMidis.length === 0) return null;
-    const names = pressedMidis.slice(0, 6).map((m) => midiToScientific(m, keySignature));
-    return pressedMidis.length > 6 ? `${names.join(' ')} +${pressedMidis.length - 6}` : names.join(' ');
-  }, [pressedMidis, keySignature]);
+    if (combinedPressedMidis.length === 0) return null;
+    const names = combinedPressedMidis.slice(0, 6).map((m) => midiToScientific(m, keySignature));
+    return combinedPressedMidis.length > 6
+      ? `${names.join(' ')} +${combinedPressedMidis.length - 6}`
+      : names.join(' ');
+  }, [combinedPressedMidis, keySignature]);
 
   return (
     <section className="piano-drawer" aria-label="虚拟钢琴键位条">
@@ -675,10 +688,16 @@ export function PianoKeyboard({
         <div className="piano-header-actions">
           <button
             type="button"
-            className={`mini-pill ${sustainOn ? 'is-active is-sustain' : ''}`}
+            className={`mini-pill ${sustainOn || externalSustain ? 'is-active is-sustain' : ''}`}
             onClick={handleToggleSustain}
-            aria-pressed={sustainOn}
-            title={sustainOn ? '关闭延音踏板（抬手即收音）' : '开启延音踏板（抬手后继续共鸣）'}
+            aria-pressed={sustainOn || externalSustain}
+            title={
+              externalSustain
+                ? '已检测到外接电钢琴延音踏板踩下'
+                : sustainOn
+                  ? '关闭延音踏板（抬手即收音）'
+                  : '开启延音踏板（抬手后继续共鸣）'
+            }
           >
             <Waves size={12} />
             <span>延音</span>

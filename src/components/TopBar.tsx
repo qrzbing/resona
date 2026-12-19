@@ -1,4 +1,15 @@
-import { AudioWaveform, BookOpen, Edit3, Eye, FileText, Library, Moon, Share2, Sun } from 'lucide-react';
+import {
+  AudioWaveform,
+  BookOpen,
+  Cable,
+  Edit3,
+  Eye,
+  FileText,
+  Library,
+  Moon,
+  Share2,
+  Sun,
+} from 'lucide-react';
 import type { EditorMode, ThemeMode } from '../types';
 
 interface TopBarProps {
@@ -8,9 +19,12 @@ interface TopBarProps {
   hasNotes: boolean;
   hasCustomSoundFont: boolean;
   activeSoundFontName: string;
+  midiActive?: boolean;
+  midiConnectedCount?: number;
   isSharedPreview?: boolean;
   onOpenLibrary: () => void;
   onOpenSoundFonts: () => void;
+  onOpenMidi: () => void;
   onOpenNotes: () => void;
   onOpenShare: () => void;
   onToggleEditorMode: () => void;
@@ -24,9 +38,12 @@ export function TopBar({
   hasNotes,
   hasCustomSoundFont,
   activeSoundFontName,
+  midiActive = false,
+  midiConnectedCount = 0,
   isSharedPreview = false,
   onOpenLibrary,
   onOpenSoundFonts,
+  onOpenMidi,
   onOpenNotes,
   onOpenShare,
   onToggleEditorMode,
@@ -54,6 +71,22 @@ export function TopBar({
           aria-label="钢琴音色与音源管理"
         >
           <AudioWaveform size={17} />
+        </button>
+
+        <button
+          type="button"
+          className={`top-icon-btn ${midiActive ? 'has-dot is-midi-live' : midiConnectedCount > 0 ? 'has-dot' : ''}`}
+          onClick={onOpenMidi}
+          title={
+            midiActive
+              ? '电钢琴 MIDI 发声已开启（点击配置通道/踏板/预备拍）'
+              : midiConnectedCount > 0
+                ? `已连接 ${midiConnectedCount} 个 MIDI 设备（点击配置电钢琴发声与按键同步）`
+                : '电钢琴 Web MIDI 连接与预备拍/节拍器设置'
+          }
+          aria-label="电钢琴与 MIDI 设置"
+        >
+          <Cable size={16} />
         </button>
 
         <button

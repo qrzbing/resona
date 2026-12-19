@@ -50,6 +50,10 @@ interface ScorePaneProps {
   volumeToast: number | null;
   muteRh: boolean;
   muteLh: boolean;
+  muteInternalSynth: boolean;
+  countInEnabled: boolean;
+  metronomeEnabled: boolean;
+  midiOutActiveLabel?: string | null;
   loopRange: LoopRange | null;
   isEditMode: boolean;
   hasSyntaxError: boolean;
@@ -63,6 +67,10 @@ interface ScorePaneProps {
   onPlayerStateChange: (playing: boolean) => void;
   onPlayerReadyChange: (ready: boolean) => void;
   onProgressChange: (currentTick: number, endTick: number) => void;
+  onDualChannelChange?: (isDual: boolean) => void;
+  onMidiEventsPlayed?: (events: alphaTab.midi.MidiEvent[], isCountingIn: boolean) => void;
+  onMetronomeClick?: (beatIndex: number, isCountIn: boolean) => void;
+  onPlaybackReset?: () => void;
 }
 
 interface HighlightBox {
@@ -127,6 +135,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     volumeToast,
     muteRh,
     muteLh,
+    muteInternalSynth,
+    countInEnabled,
+    metronomeEnabled,
+    midiOutActiveLabel,
     loopRange,
     isEditMode,
     hasSyntaxError,
@@ -140,6 +152,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
+    onDualChannelChange,
+    onMidiEventsPlayed,
+    onMetronomeClick,
+    onPlaybackReset,
   },
   ref,
 ) {
@@ -148,8 +164,14 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
 
   const isDualChannelRef = useRef(false);
-  const muteStateRef = useRef({ muteRh, muteLh });
-  muteStateRef.current = { muteRh, muteLh };
+  const muteStateRef = useRef({ muteRh, muteLh, muteInternalSynth });
+  muteStateRef.current = { muteRh, muteLh, muteInternalSynth };
+
+  const countInEnabledRef = useRef(countInEnabled);
+  countInEnabledRef.current = countInEnabled;
+
+  const metronomeEnabledRef = useRef(metronomeEnabled);
+  metronomeEnabledRef.current = metronomeEnabled;
 
   const tempoRateRef = useRef(tempoRate);
   tempoRateRef.current = tempoRate;
@@ -170,6 +192,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
+    onDualChannelChange,
+    onMidiEventsPlayed,
+    onMetronomeClick,
+    onPlaybackReset,
   });
   callbacksRef.current = {
     onSelectFromScore,
@@ -178,18 +204,25 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
+    onDualChannelChange,
+    onMidiEventsPlayed,
+    onMetronomeClick,
+    onPlaybackReset,
   };
 
   const lastNoteDownRef = useRef<{ noteKey: string; beatKey: string; time: number } | null>(null);
   const lastTapRef = useRef<{ beatKey: string; time: number } | null>(null);
   const lastLoadedTexRef = useRef<string>('');
   const isPlayingRef = useRef(false);
+  const isCountingInRef = useRef(false);
+  const lastPlayedTickRef = useRef(0);
 
   const [sfLoading, setSfLoading] = useState(true);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderTick, setRenderTick] = useState(0);
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
   const [showIosTip, setShowIosTip] = useState(false);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
 
   const maybeShowIosHint = useCallback(() => {
     if (!iosMuteHintDismissed && isIosDevice()) {
@@ -284,15 +317,30 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       setSfLoading(false);
     });
 
+    const applyPlayerMidiFilterAndCountIn = (targetApi: alphaTab.AlphaTabApi) => {
+      targetApi.midiEventsPlayedFilter = [
+        alphaTab.midi.MidiEventType.NoteOn,
+        alphaTab.midi.MidiEventType.NoteOff,
+        alphaTab.midi.MidiEventType.ControlChange,
+        alphaTab.midi.MidiEventType.AlphaTabMetronome,
+      ];
+      // Keep alphaTab's Bank-128 SoundFont metronome silent; use tiny countInVolume so
+      // alphaTab runs its exact 1-bar count-in sequencer and emits AlphaTabMetronome events.
+      targetApi.metronomeVolume = 0;
+      targetApi.countInVolume = countInEnabledRef.current ? 0.0001 : 0;
+    };
+
     api.playerReady.on(() => {
       setSfLoading(false);
       api.playbackSpeed = tempoRateRef.current;
       api.masterVolume = masterVolumeRef.current;
+      applyPlayerMidiFilterAndCountIn(api);
       applyHandMuteState(
         api,
         isDualChannelRef.current,
         muteStateRef.current.muteRh,
         muteStateRef.current.muteLh,
+        muteStateRef.current.muteInternalSynth,
       );
       callbacksRef.current.onPlayerReadyChange(true);
     });
@@ -307,18 +355,22 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       } else {
         isDualChannelRef.current = false;
       }
+      callbacksRef.current.onDualChannelChange?.(isDualChannelRef.current);
     });
 
     api.midiLoaded.on((args) => {
       api.playbackSpeed = tempoRateRef.current;
       api.masterVolume = masterVolumeRef.current;
+      applyPlayerMidiFilterAndCountIn(api);
       applyHandMuteState(
         api,
         isDualChannelRef.current,
         muteStateRef.current.muteRh,
         muteStateRef.current.muteLh,
+        muteStateRef.current.muteInternalSynth,
       );
       applyLoopToApi(api, loopRangeRef.current, syncIndexRef.current);
+      lastPlayedTickRef.current = args.currentTick;
       callbacksRef.current.onProgressChange(args.currentTick, args.endTick);
     });
 
@@ -329,12 +381,71 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
     api.playerStateChanged.on((args) => {
       const playing = args.state === alphaTab.synth.PlayerState.Playing;
+      const wasPlaying = isPlayingRef.current;
       isPlayingRef.current = playing;
+
+      if (playing && !wasPlaying && countInEnabledRef.current) {
+        isCountingInRef.current = true;
+      } else if (playing && wasPlaying && isCountingInRef.current) {
+        // alphaTab fires a second Playing state right as count-in finishes and main playback begins
+        isCountingInRef.current = false;
+        setCountInBeat(null);
+      } else if (!playing) {
+        isCountingInRef.current = false;
+        setCountInBeat(null);
+        callbacksRef.current.onPlaybackReset?.();
+      }
+
       callbacksRef.current.onPlayerStateChange(playing);
     });
 
     api.playerPositionChanged.on((args) => {
+      if (isPlayingRef.current && !args.isSeek) {
+        if (isCountingInRef.current) {
+          isCountingInRef.current = false;
+          setCountInBeat(null);
+        }
+        // Detect A-B loop wraparound so external MIDI Out releases any trailing loop-end notes
+        if (args.currentTick + 240 < lastPlayedTickRef.current) {
+          callbacksRef.current.onPlaybackReset?.();
+        }
+      }
+      lastPlayedTickRef.current = args.currentTick;
       callbacksRef.current.onProgressChange(args.currentTick, args.endTick);
+    });
+
+    api.midiEventsPlayed.on((args) => {
+      if (!isPlayingRef.current || !args.events || args.events.length === 0) return;
+      // alphaTab reverses its FIFO queue before emitting, so iterate backwards for exact
+      // chronological order (ensuring NoteOff precedes same-pitch re-strike NoteOn!)
+      const METRO = alphaTab.midi.MidiEventType.AlphaTabMetronome;
+      const NOTE_ON = alphaTab.midi.MidiEventType.NoteOn;
+      const forwardable: alphaTab.midi.MidiEvent[] = [];
+
+      for (let i = args.events.length - 1; i >= 0; i--) {
+        const ev = args.events[i];
+        if (!ev) continue;
+        if (ev.type === METRO) {
+          const mEv = ev as alphaTab.midi.AlphaTabMetronomeEvent;
+          const beatIdx = typeof mEv.metronomeNumerator === 'number' ? mEv.metronomeNumerator : 0;
+          if (isCountingInRef.current) {
+            setCountInBeat(beatIdx + 1);
+            callbacksRef.current.onMetronomeClick?.(beatIdx, true);
+          } else if (metronomeEnabledRef.current) {
+            callbacksRef.current.onMetronomeClick?.(beatIdx, false);
+          }
+          continue;
+        }
+        if (ev.type === NOTE_ON && isCountingInRef.current) {
+          isCountingInRef.current = false;
+          setCountInBeat(null);
+        }
+        forwardable.push(ev);
+      }
+
+      if (forwardable.length > 0) {
+        callbacksRef.current.onMidiEventsPlayed?.(forwardable, isCountingInRef.current);
+      }
     });
 
     api.activeBeatsChanged.on((args) => {
@@ -433,10 +544,24 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     api.masterVolume = masterVolume;
   }, [masterVolume]);
 
-  // Live RH / LH channel mute
+  // Live RH / LH / external MIDI Out mute state
   useEffect(() => {
-    applyHandMuteState(apiRef.current, isDualChannelRef.current, muteRh, muteLh);
-  }, [muteRh, muteLh]);
+    applyHandMuteState(
+      apiRef.current,
+      isDualChannelRef.current,
+      muteRh,
+      muteLh,
+      muteInternalSynth,
+    );
+  }, [muteRh, muteLh, muteInternalSynth]);
+
+  // Live count-in setting (tiny non-zero triggers alphaTab's count-in bar without Bank-128 audio)
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    api.metronomeVolume = 0;
+    api.countInVolume = countInEnabled ? 0.0001 : 0;
+  }, [countInEnabled]);
 
   // Live A-B bar loop range
   useEffect(() => {
@@ -572,18 +697,22 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         if (!api) return;
         unlockAudioOutput(api);
         maybeShowIosHint();
+        callbacksRef.current.onPlaybackReset?.();
         api.tickPosition = tick;
         api.play();
       },
       pause() {
+        callbacksRef.current.onPlaybackReset?.();
         apiRef.current?.pause();
       },
       stop() {
+        callbacksRef.current.onPlaybackReset?.();
         apiRef.current?.stop();
       },
       seekToTick(tick: number) {
         const api = apiRef.current;
         if (!api) return;
+        callbacksRef.current.onPlaybackReset?.();
         api.tickPosition = tick;
       },
       auditionPitches(midiKeys: number[], durationMs?: number) {
@@ -697,6 +826,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
             循环 {loopRange.startBar + 1}–{loopRange.endBar + 1} 小节
           </span>
         )}
+        {midiOutActiveLabel && (
+          <span className="score-badge midi" title={`正在由外接 MIDI 设备发声：${midiOutActiveLabel}`}>
+            MIDI · {midiOutActiveLabel}
+          </span>
+        )}
         <div className="score-mini-group">
           <button
             type="button"
@@ -758,6 +892,14 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         <div className="volume-osd" role="status" aria-live="polite">
           {volumeToast <= 0.001 ? <VolumeX size={15} /> : <Volume2 size={15} />}
           <span>音量 {Math.round(volumeToast * 100)}%</span>
+        </div>
+      )}
+
+      {/* Floating 1-bar Count-in visual beat indicator */}
+      {countInBeat !== null && (
+        <div className="countin-osd" role="status" aria-live="assertive">
+          <span className="countin-osd-label">预备拍</span>
+          <span className="countin-osd-beat">{countInBeat}</span>
         </div>
       )}
 

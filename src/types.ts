@@ -4,6 +4,18 @@ export type FollowHandMode = 'auto' | 'rh' | 'lh';
 export type SolfegeMode = 'movable' | 'fixed';
 export type EditorMode = 'read' | 'edit';
 export type SoundFontFormat = 'sf2' | 'sf3';
+export type MidiSustainMode = 'note-extend' | 'cc64';
+
+export interface MidiPrefs {
+  midiOutEnabled: boolean;
+  midiOutDeviceId: string | null;
+  midiOutChannel: number; // 1..16 (auto 4 for Roland SuperNATURAL, 1 default)
+  midiOutVelocityScale: number; // 0.3..1.2
+  midiOutSustainMode: MidiSustainMode;
+  midiInEnabled: boolean;
+  midiInDeviceId: string | null; // null = listen to all inputs
+  midiInPlayLocalSound: boolean; // false for digital pianos with speakers; true for silent MIDI controllers
+}
 
 export interface SoundFontCatalogItem {
   id: string;
@@ -66,6 +78,9 @@ export interface UserPrefs {
   activeSoundFontId?: string;
   autoSoundFontDeclined?: boolean;
   iosMuteHintDismissed?: boolean;
+  countInEnabled?: boolean;
+  metronomeEnabled?: boolean;
+  midi?: Partial<MidiPrefs>;
 }
 
 export interface BackupPayload {
