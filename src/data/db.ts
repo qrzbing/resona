@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   BackupPayload,
   GitSourceConfig,
+  LocalDirSourceConfig,
   MidiPrefs,
   ScoreRecord,
   SoundFontMeta,
@@ -34,11 +35,14 @@ const DB_NAME = 'piano-board-db';
 const DB_VERSION = 2;
 const PREFS_KEY = 'user-prefs';
 const GIT_SOURCES_KEY = 'git-sources-v1';
+const LOCAL_DIR_SOURCES_KEY = 'local-dir-sources-v1';
+const LOCAL_DIR_HANDLE_PREFIX = 'local-dir-handle:';
 const SEEDED_KEY = 'presets-seeded-v1';
 const SEEDED_PRESET_IDS_KEY = 'seeded-preset-ids-v2';
 const LS_SCORES_KEY = 'piano-board-fallback-scores-v1';
 const LS_PREFS_KEY = 'piano-board-fallback-prefs-v1';
 const LS_GIT_SOURCES_KEY = 'piano-board-fallback-git-sources-v1';
+const LS_LOCAL_DIR_SOURCES_KEY = 'piano-board-fallback-local-dir-sources-v1';
 const LS_SEEDED_IDS_KEY = 'piano-board-seeded-preset-ids-v2';
 
 export const DEFAULT_MIDI_PREFS: MidiPrefs = {
@@ -79,6 +83,8 @@ let useFallbackStorage = false;
 let memoryScores: ScoreRecord[] = [...PRESET_SCORES];
 let memoryPrefs: UserPrefs = { ...DEFAULT_PREFS };
 let memoryGitSources: GitSourceConfig[] = [];
+let memoryLocalDirSources: LocalDirSourceConfig[] = [];
+const memoryLocalDirHandles = new Map<string, unknown>();
 const memorySoundFontMeta = new Map<string, SoundFontMeta>();
 const memorySoundFontBlobs = new Map<string, ArrayBuffer>();
 
@@ -394,6 +400,12 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
       remoteFolder: typeof s.remoteFolder === 'string' ? s.remoteFolder : undefined,
       remoteSyncedAt: typeof s.remoteSyncedAt === 'number' ? s.remoteSyncedAt : undefined,
       remoteLocalModified: Boolean(s.remoteLocalModified) || undefined,
+      localDirSourceId: typeof s.localDirSourceId === 'string' ? s.localDirSourceId : undefined,
+      localDirPath: typeof s.localDirPath === 'string' ? s.localDirPath : undefined,
+      localDirLastModified:
+        typeof s.localDirLastModified === 'number' ? s.localDirLastModified : undefined,
+      localDirFolder: typeof s.localDirFolder === 'string' ? s.localDirFolder : undefined,
+      localDirDirty: Boolean(s.localDirDirty) || undefined,
       createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
       updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
     }));
@@ -521,6 +533,92 @@ export async function saveGitSources(sources: GitSourceConfig[]): Promise<void> 
     return;
   }
   await db.put('meta', sources, GIT_SOURCES_KEY);
+}
+
+export function generateLocalDirSourceId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ldir-${crypto.randomUUID()}`;
+  }
+  return `ldir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function readFallbackLocalDirSources(): LocalDirSourceConfig[] {
+  try {
+    const raw = window.localStorage.getItem(LS_LOCAL_DIR_SOURCES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as LocalDirSourceConfig[];
+      if (Array.isArray(parsed)) {
+        memoryLocalDirSources = parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return memoryLocalDirSources;
+}
+
+function writeFallbackLocalDirSources(list: LocalDirSourceConfig[]): void {
+  memoryLocalDirSources = [...list];
+  try {
+    window.localStorage.setItem(LS_LOCAL_DIR_SOURCES_KEY, JSON.stringify(memoryLocalDirSources));
+  } catch {
+    // ignore
+  }
+}
+
+export async function listLocalDirSources(): Promise<LocalDirSourceConfig[]> {
+  const db = await getDb();
+  if (!db) return readFallbackLocalDirSources();
+  const saved = (await db.get('meta', LOCAL_DIR_SOURCES_KEY)) as LocalDirSourceConfig[] | undefined;
+  return Array.isArray(saved) ? saved : [];
+}
+
+export async function saveLocalDirSources(sources: LocalDirSourceConfig[]): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackLocalDirSources(sources);
+    return;
+  }
+  await db.put('meta', sources, LOCAL_DIR_SOURCES_KEY);
+}
+
+export async function saveLocalDirHandle(sourceId: string, handle: unknown): Promise<void> {
+  memoryLocalDirHandles.set(sourceId, handle);
+  const db = await getDb();
+  if (!db) return;
+  try {
+    await db.put('meta', handle, `${LOCAL_DIR_HANDLE_PREFIX}${sourceId}`);
+  } catch (err) {
+    console.warn('[db] Could not persist FileSystemDirectoryHandle:', err);
+  }
+}
+
+export async function getLocalDirHandle<T = unknown>(sourceId: string): Promise<T | null> {
+  const mem = memoryLocalDirHandles.get(sourceId);
+  if (mem) return mem as T;
+  const db = await getDb();
+  if (!db) return null;
+  try {
+    const saved = await db.get('meta', `${LOCAL_DIR_HANDLE_PREFIX}${sourceId}`);
+    if (saved) {
+      memoryLocalDirHandles.set(sourceId, saved);
+      return saved as T;
+    }
+  } catch (err) {
+    console.warn('[db] Could not read FileSystemDirectoryHandle:', err);
+  }
+  return null;
+}
+
+export async function deleteLocalDirHandle(sourceId: string): Promise<void> {
+  memoryLocalDirHandles.delete(sourceId);
+  const db = await getDb();
+  if (!db) return;
+  try {
+    await db.delete('meta', `${LOCAL_DIR_HANDLE_PREFIX}${sourceId}`);
+  } catch {
+    // ignore
+  }
 }
 
 export async function listSoundFontMetas(): Promise<SoundFontMeta[]> {

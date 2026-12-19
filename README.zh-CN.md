@@ -64,11 +64,12 @@
 - **自动兼容修补**：自动修复 TinySoundFont 对立体声采样类型、缺失 `Bank 0 Preset 0` 头部，以及 FluidSynth/MuseScore 衰减与滤波曲线的兼容问题。
 - **白名单流式代理**：内置 `/api/soundfont-proxy`（同时提供 Node.js 与 Cloudflare Pages Function 两种实现），支持国内加速镜像与官方源自动故障转移，绕过浏览器 CORS 限制且无需将大体积音源打入前端包。
 
-### 7. 远程 Git 曲库源（GitHub + 自建 Gitea / Forgejo）
-- **跨设备无后端曲库同步**：支持直连公开或私有 **GitHub** 仓库及自建 **Gitea / Forgejo** 实例（含仅内网 / Tailscale HTTPS 可达的私有服务——请求完全由你本机浏览器直发，不经由任何公网服务器）。
+### 7. 本地文件夹直连 & 远程 Git 曲库源
+- **本地文件夹直连（File System Access API）**：在「本地」标签中直接挂载电脑硬盘任意文件夹（包括你的 Obsidian 仓库或个人曲谱目录），递归索引全部子目录下的 `.atex` / `.alphatex` 文件（自动跳过 `.git`、`.obsidian`、`node_modules`），支持外部文件变更检测、改谱**自动写回硬盘**或手动一键写回；不支持该 API 的浏览器自动降级为文件夹批量导入。
+- **跨设备无后端 Git 曲库同步（GitHub + 自建 Gitea / Forgejo）**：支持直连公开或私有 **GitHub** 仓库及自建 **Gitea / Forgejo** 实例（含仅内网 / Tailscale HTTPS 可达的私有服务——请求完全由你本机浏览器直发，不经由任何公网服务器）。
 - **任意子目录绑定与树形筛选**：支持整库或任意子路径（如 `https://github.com/user/my-music/hoyomix`、`/tree/main/hoyomix` 或 Gitea `/src/branch/main/hoyomix`），1 次递归树请求即可索引全部 `.atex` / `.alphatex` 曲谱，并按子文件夹芯片与关键词即时筛选。
 - **按 SHA 增量离线缓存**：基于 Git blob `sha` 持久化缓存至 IndexedDB——未改动曲谱断网秒开零流量，远端更新自动标出「有更新」，支持一键批量离线缓存，且自动保护本地改谱不被静默覆盖。
-- **隐私安全**：私有仓库 Access Token 仅存于本机浏览器，不上传服务器，也不会随 JSON 整库备份导出。
+- **隐私安全**：私有仓库 Access Token 与本地目录句柄均仅存于本机浏览器，不上传服务器，也不会随 JSON 整库备份导出。
 
 ### 8. 本地曲库、Obsidian 工作流与无后端分享链接
 - **内置 6 首完整双手钢琴曲谱**：[`scores/`](./scores) 目录开箱自带 6 首完整双手 `alphaTex` 曲谱，克隆启动即可直接练琴。
@@ -216,7 +217,8 @@ resona/
         ├── musicTheory.ts       # 调号解析、首调/固定调唱名与简谱换算、音高工具
         ├── markdownCodec.ts     # .md / .atex 解析与 Obsidian 无损导出编解码
         ├── shareLink.ts         # deflate-raw + Base64URL 分享链接编解码器
-        └── gitSource.ts         # GitHub / Gitea / Forgejo 仓库解析、树索引与增量拉取引擎
+        ├── gitSource.ts         # GitHub / Gitea / Forgejo 仓库解析、树索引与增量拉取引擎
+        └── localDirSource.ts    # File System Access API 本地文件夹扫描、读取与写回引擎
 ```
 
 ---

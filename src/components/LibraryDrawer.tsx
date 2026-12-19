@@ -11,13 +11,16 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
+  HardDrive,
   Link2,
   Loader2,
   Lock,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Settings2,
   Share2,
@@ -31,6 +34,8 @@ import type {
   GitProviderKind,
   GitRemoteEntry,
   GitSourceConfig,
+  LocalDirEntry,
+  LocalDirSourceConfig,
   ScoreRecord,
 } from '../types';
 import {
@@ -47,6 +52,11 @@ import {
   formatGitSourceUrl,
   parseGitSourceUrl,
 } from '../engine/gitSource';
+import {
+  isLocalDirPickerSupported,
+  parseFallbackFolderFiles,
+  type FsPermissionState,
+} from '../engine/localDirSource';
 import { validateBackupPayload } from '../data/db';
 
 export interface GitSourceDraftInput {
@@ -71,6 +81,11 @@ interface LibraryDrawerProps {
   gitSyncingSourceId: string | null;
   gitOpeningKey: string | null;
   gitBatchCache: { sourceId: string; done: number; total: number } | null;
+  localDirSources: LocalDirSourceConfig[];
+  localDirPermissions: Record<string, { read: FsPermissionState; write: FsPermissionState }>;
+  localDirScanningId: string | null;
+  localDirOpeningKey: string | null;
+  localDirWritingId: string | null;
   onClose: () => void;
   onSelectScore: (id: string) => void;
   onCreateBlank: () => void;
@@ -105,12 +120,32 @@ interface LibraryDrawerProps {
     entries: GitRemoteEntry[],
   ) => Promise<{ cached: number; skippedModified: number; failed: number; aborted: boolean }>;
   onCancelBatchCache: () => void;
+  onMountLocalDir: () => Promise<{
+    source: LocalDirSourceConfig;
+    truncated: boolean;
+    reused: boolean;
+  } | null>;
+  onRescanLocalDir: (
+    sourceId: string,
+  ) => Promise<{ added: number; updated: number; total: number; truncated: boolean }>;
+  onToggleLocalDirAutoWrite: (
+    sourceId: string,
+  ) => Promise<{ enabled: boolean; writeGranted: boolean }>;
+  onRemoveLocalDir: (sourceId: string, removeCachedScores: boolean) => Promise<void>;
+  onOpenLocalDirScore: (
+    source: LocalDirSourceConfig,
+    entry: LocalDirEntry,
+    options?: { forceReload?: boolean },
+  ) => Promise<{ fromCache: boolean }>;
+  onWriteBackLocalDirScore: (scoreId: string) => Promise<void>;
+  onWriteBackAllInLocalDir: (sourceId: string) => Promise<{ written: number; failed: number }>;
 }
 
 type DrawerTab = 'library' | 'git' | 'import' | 'backup';
 
 const ALL_FOLDERS_KEY = '__ALL__';
 const ROOT_FOLDER_KEY = '__ROOT__';
+const PERSONAL_LOCAL_SCOPE = '__PERSONAL__';
 
 function formatSyncTime(ts?: number): string {
   if (!ts) return '尚未同步';
@@ -130,6 +165,11 @@ export function LibraryDrawer({
   gitSyncingSourceId,
   gitOpeningKey,
   gitBatchCache,
+  localDirSources,
+  localDirPermissions,
+  localDirScanningId,
+  localDirOpeningKey,
+  localDirWritingId,
   onClose,
   onSelectScore,
   onCreateBlank,
@@ -147,6 +187,13 @@ export function LibraryDrawer({
   onOpenRemoteScore,
   onBatchCacheGitSource,
   onCancelBatchCache,
+  onMountLocalDir,
+  onRescanLocalDir,
+  onToggleLocalDirAutoWrite,
+  onRemoveLocalDir,
+  onOpenLocalDirScore,
+  onWriteBackLocalDirScore,
+  onWriteBackAllInLocalDir,
 }: LibraryDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('library');
   const [shareLinkInput, setShareLinkInput] = useState('');
@@ -173,13 +220,25 @@ export function LibraryDrawer({
   const [gitFormSubmitting, setGitFormSubmitting] = useState(false);
   const [corsCopied, setCorsCopied] = useState(false);
 
+  // Local mounted directory state (inside "本地" tab)
+  const [localScope, setLocalScope] = useState<string>(PERSONAL_LOCAL_SCOPE);
+  const [localDirFolder, setLocalDirFolder] = useState<string>(ALL_FOLDERS_KEY);
+  const [localDirSearch, setLocalDirSearch] = useState('');
+  const [mountingLocalDir, setMountingLocalDir] = useState(false);
+
   const scoreFileInputRef = useRef<HTMLInputElement | null>(null);
+  const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const prevOpenRef = useRef(false);
 
-  const localScores = useMemo(() => scores.filter((s) => !s.remoteSourceId), [scores]);
+  const supportsLocalDirPicker = useMemo(() => isLocalDirPickerSupported(), []);
 
-  // When opening the drawer, land on Git tab automatically if the active score is from a Git source
+  const localScores = useMemo(
+    () => scores.filter((s) => !s.remoteSourceId && !s.localDirSourceId),
+    [scores],
+  );
+
+  // When opening the drawer, land automatically on the active score's source (Git or Local Dir)
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       const active = scores.find((s) => s.id === activeScoreId);
@@ -187,12 +246,133 @@ export function LibraryDrawer({
         setTab('git');
         setSelectedSourceId(active.remoteSourceId);
         setGitFormOpen(false);
-      } else if (gitSources.length > 0 && (!selectedSourceId || !gitSources.some((g) => g.id === selectedSourceId))) {
+      } else if (
+        active?.localDirSourceId &&
+        localDirSources.some((d) => d.id === active.localDirSourceId)
+      ) {
+        setTab('library');
+        setLocalScope(active.localDirSourceId);
+      } else if (
+        gitSources.length > 0 &&
+        (!selectedSourceId || !gitSources.some((g) => g.id === selectedSourceId))
+      ) {
         setSelectedSourceId(gitSources[0].id);
       }
     }
     prevOpenRef.current = open;
-  }, [open, activeScoreId, scores, gitSources, selectedSourceId]);
+  }, [open, activeScoreId, scores, gitSources, localDirSources, selectedSourceId]);
+
+  useEffect(() => {
+    if (
+      localScope !== PERSONAL_LOCAL_SCOPE &&
+      !localDirSources.some((d) => d.id === localScope)
+    ) {
+      setLocalScope(PERSONAL_LOCAL_SCOPE);
+    }
+  }, [localDirSources, localScope]);
+
+  const activeLocalDir = useMemo(
+    () =>
+      localScope === PERSONAL_LOCAL_SCOPE
+        ? null
+        : (localDirSources.find((d) => d.id === localScope) ?? null),
+    [localDirSources, localScope],
+  );
+
+  const localDirCachedByPath = useMemo(() => {
+    const map = new Map<string, ScoreRecord>();
+    if (!activeLocalDir) return map;
+    for (const s of scores) {
+      if (s.localDirSourceId === activeLocalDir.id && s.localDirPath) {
+        map.set(s.localDirPath, s);
+      }
+    }
+    return map;
+  }, [scores, activeLocalDir]);
+
+  const localDirFolderSummary = useMemo(() => {
+    if (!activeLocalDir) {
+      return {
+        folders: [] as Array<{ key: string; label: string; count: number }>,
+        hasSubfolders: false,
+      };
+    }
+    const counts = new Map<string, number>();
+    let rootCount = 0;
+    for (const e of activeLocalDir.entries) {
+      if (!e.folder) rootCount += 1;
+      else counts.set(e.folder, (counts.get(e.folder) ?? 0) + 1);
+    }
+    const sortedDirs = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+      .map(([dir, count]) => ({ key: dir, label: dir, count }));
+    const hasSubfolders = sortedDirs.length > 0;
+    const folders: Array<{ key: string; label: string; count: number }> = [
+      { key: ALL_FOLDERS_KEY, label: '全部', count: activeLocalDir.entries.length },
+    ];
+    if (hasSubfolders && rootCount > 0) {
+      folders.push({ key: ROOT_FOLDER_KEY, label: '根目录', count: rootCount });
+    }
+    folders.push(...sortedDirs);
+    return { folders, hasSubfolders };
+  }, [activeLocalDir]);
+
+  useEffect(() => {
+    if (
+      localDirFolder !== ALL_FOLDERS_KEY &&
+      !localDirFolderSummary.folders.some((f) => f.key === localDirFolder)
+    ) {
+      setLocalDirFolder(ALL_FOLDERS_KEY);
+    }
+  }, [localDirFolderSummary.folders, localDirFolder]);
+
+  const filteredLocalDirEntries = useMemo(() => {
+    if (!activeLocalDir) return [] as LocalDirEntry[];
+    const q = localDirSearch.trim().toLowerCase();
+    const list = activeLocalDir.entries.filter((e) => {
+      if (localDirFolder === ROOT_FOLDER_KEY && e.folder !== '') return false;
+      if (
+        localDirFolder !== ALL_FOLDERS_KEY &&
+        localDirFolder !== ROOT_FOLDER_KEY &&
+        e.folder !== localDirFolder
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const cached = localDirCachedByPath.get(e.path);
+      return (
+        e.name.toLowerCase().includes(q) ||
+        e.path.toLowerCase().includes(q) ||
+        Boolean(cached?.title.toLowerCase().includes(q))
+      );
+    });
+    return [...list].sort((a, b) => {
+      const favA = Boolean(localDirCachedByPath.get(a.path)?.favorite);
+      const favB = Boolean(localDirCachedByPath.get(b.path)?.favorite);
+      if (favA !== favB) return favA ? -1 : 1;
+      return 0;
+    });
+  }, [activeLocalDir, localDirFolder, localDirSearch, localDirCachedByPath]);
+
+  const localDirStats = useMemo(() => {
+    if (!activeLocalDir) return { cached: 0, dirty: 0, diskUpdated: 0 };
+    let cached = 0;
+    let dirty = 0;
+    let diskUpdated = 0;
+    for (const e of activeLocalDir.entries) {
+      const ex = localDirCachedByPath.get(e.path);
+      if (!ex) continue;
+      cached += 1;
+      if (ex.localDirDirty) dirty += 1;
+      else if (
+        typeof ex.localDirLastModified === 'number' &&
+        ex.localDirLastModified !== e.lastModified
+      ) {
+        diskUpdated += 1;
+      }
+    }
+    return { cached, dirty, diskUpdated };
+  }, [activeLocalDir, localDirCachedByPath]);
 
   // Keep selectedSourceId valid if sources change
   useEffect(() => {
@@ -550,6 +730,102 @@ export function LibraryDrawer({
     setStatusMsg(`已导出 Markdown：${sanitizeFileName(score.title)}.md`);
   };
 
+  const handleMountLocalDirClick = async () => {
+    clearFeedback();
+    if (!supportsLocalDirPicker) {
+      fallbackDirInputRef.current?.click();
+      return;
+    }
+    setMountingLocalDir(true);
+    try {
+      const res = await onMountLocalDir();
+      if (!res) return;
+      setTab('library');
+      setLocalScope(res.source.id);
+      setLocalDirFolder(ALL_FOLDERS_KEY);
+      setLocalDirSearch('');
+      setStatusMsg(
+        res.source.entries.length === 0
+          ? `已挂载「${res.source.name}」，但暂未扫描到 .atex / .alphatex 文件`
+          : `${res.reused ? '已刷新挂载' : '已挂载本地文件夹'}「${res.source.name}」，扫描到 ${res.source.entries.length} 首曲谱${res.truncated ? '（已达上限截断）' : ''}`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '挂载本地文件夹失败');
+    } finally {
+      setMountingLocalDir(false);
+    }
+  };
+
+  const handleFallbackFolderPick = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    clearFeedback();
+    try {
+      const { candidates: found } = await parseFallbackFolderFiles(files);
+      if (found.length === 0) {
+        setErrorMsg('所选文件夹内没有发现 .atex / .alphatex 曲谱文件');
+        return;
+      }
+      onImportCandidates(found);
+      setLocalScope(PERSONAL_LOCAL_SCOPE);
+      setStatusMsg(`已从文件夹批量导入 ${found.length} 首 .atex 曲谱到本地曲库`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '读取文件夹失败');
+    }
+  };
+
+  const handleRescanActiveLocalDir = async () => {
+    if (!activeLocalDir) return;
+    clearFeedback();
+    try {
+      const res = await onRescanLocalDir(activeLocalDir.id);
+      const parts = [`共 ${res.total} 首`];
+      if (res.added > 0) parts.push(`新增 ${res.added}`);
+      if (res.updated > 0) parts.push(`变更 ${res.updated}`);
+      setStatusMsg(`文件夹扫描完成：${parts.join(' · ')}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '扫描本地文件夹失败');
+    }
+  };
+
+  const handleOpenLocalDirClick = async (
+    entry: LocalDirEntry,
+    options?: { forceReload?: boolean },
+  ) => {
+    if (!activeLocalDir) return;
+    clearFeedback();
+    try {
+      await onOpenLocalDirScore(activeLocalDir, entry, options);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `读取「${entry.fileName}」失败`);
+    }
+  };
+
+  const handleWriteBackSingle = async (scoreId: string, label: string) => {
+    clearFeedback();
+    try {
+      await onWriteBackLocalDirScore(scoreId);
+      setStatusMsg(`已将「${label}」写回本地磁盘原文件`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `写回「${label}」失败`);
+    }
+  };
+
+  const handleWriteBackAllClick = async () => {
+    if (!activeLocalDir) return;
+    clearFeedback();
+    try {
+      const res = await onWriteBackAllInLocalDir(activeLocalDir.id);
+      if (res.failed > 0) {
+        setErrorMsg(`写回完成：成功 ${res.written} 首，失败 ${res.failed} 首`);
+      } else {
+        setStatusMsg(`已将 ${res.written} 首本地修改全部写回磁盘`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '批量写回硬盘失败');
+    }
+  };
+
   const handleOpenPastedShareLink = async (raw: string) => {
     clearFeedback();
     setOpeningShareLink(true);
@@ -583,7 +859,8 @@ export function LibraryDrawer({
             <h2 className="drawer-title">曲库与同步</h2>
             <p className="drawer-sub">
               本地 {localScores.length} 首
-              {gitSources.length > 0 ? ` · ${gitSources.length} 个 Git 曲库` : ' · IndexedDB 离线存储'}
+              {localDirSources.length > 0 ? ` · ${localDirSources.length} 个文件夹` : ''}
+              {gitSources.length > 0 ? ` · ${gitSources.length} 个 Git 源` : ''}
             </p>
           </div>
           <button type="button" className="icon-btn-sm" onClick={onClose} aria-label="关闭抽屉">
@@ -651,127 +928,508 @@ export function LibraryDrawer({
         {errorMsg && <div className="drawer-alert err">{errorMsg}</div>}
 
         <div className="drawer-body">
-          {/* TAB 1: Local Library */}
+          {/* TAB 1: Local Library + Mounted Local Directories */}
           {tab === 'library' && (
             <div className="library-list-wrap">
-              <div className="library-actions-row">
-                <button
-                  type="button"
-                  className="primary-btn-sm"
-                  onClick={() => {
-                    onCreateBlank();
-                    onClose();
-                  }}
-                >
-                  <FilePlus2 size={14} />
-                  <span>新建空白谱</span>
-                </button>
-                {hasPresets && (
+              {/* Hidden webkitdirectory fallback input for Safari / Firefox / mobile */}
+              <input
+                ref={fallbackDirInputRef}
+                type="file"
+                multiple
+                hidden
+                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                onChange={(e) => {
+                  void handleFallbackFolderPick(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              {/* Local scope switcher (shown once at least 1 local folder is mounted) */}
+              {localDirSources.length > 0 && (
+                <div className="git-source-strip">
                   <button
                     type="button"
-                    className="ghost-btn-sm"
+                    className={`git-source-pill ${localScope === PERSONAL_LOCAL_SCOPE ? 'is-active' : ''}`}
                     onClick={() => {
                       clearFeedback();
-                      onRestorePresets();
-                      setStatusMsg('已恢复/更新内置示例曲谱');
+                      setLocalScope(PERSONAL_LOCAL_SCOPE);
                     }}
                   >
-                    <RotateCcw size={14} />
-                    <span>恢复内置示例</span>
+                    <FolderOpen size={12} />
+                    <span className="git-source-pill-name">内置与个人</span>
+                    <span className="git-source-pill-cnt">{localScores.length}</span>
                   </button>
-                )}
-              </div>
-
-              {localScores.length === 0 && (
-                <div className="info-card">
-                  <p>
-                    当前本地曲库为空，可点击上方「新建空白谱」、切到「Git」连接远程仓库，或到「导入」页导入{' '}
-                    <code>.atex</code> / <code>.md</code>。
-                  </p>
+                  {localDirSources.map((dir) => (
+                    <button
+                      key={dir.id}
+                      type="button"
+                      className={`git-source-pill ${localScope === dir.id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        clearFeedback();
+                        setLocalScope(dir.id);
+                        setLocalDirFolder(ALL_FOLDERS_KEY);
+                        setLocalDirSearch('');
+                      }}
+                    >
+                      <span className="git-provider-dot is-local" />
+                      <span className="git-source-pill-name">{dir.name}</span>
+                      <span className="git-source-pill-cnt">{dir.entries.length}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="git-source-pill is-add"
+                    disabled={mountingLocalDir}
+                    onClick={() => void handleMountLocalDirClick()}
+                  >
+                    {mountingLocalDir ? <Loader2 size={12} className="sf-spin" /> : <Plus size={13} />}
+                    <span>挂载</span>
+                  </button>
                 </div>
               )}
 
-              <ul className="score-list">
-                {localScores.map((s) => {
-                  const isActive = s.id === activeScoreId;
-                  return (
-                    <li key={s.id} className={`score-card ${isActive ? 'is-active' : ''}`}>
+              {/* Scope A: Built-in & Personal IndexedDB scores */}
+              {!activeLocalDir && (
+                <>
+                  <div className="library-actions-row">
+                    <button
+                      type="button"
+                      className="primary-btn-sm"
+                      onClick={() => {
+                        onCreateBlank();
+                        onClose();
+                      }}
+                    >
+                      <FilePlus2 size={14} />
+                      <span>新建空白谱</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-btn-sm"
+                      disabled={mountingLocalDir}
+                      onClick={() => void handleMountLocalDirClick()}
+                      title={
+                        supportsLocalDirPicker
+                          ? '直接挂载硬盘文件夹（递归索引子目录 .atex，支持改谱写回原文件）'
+                          : '从本地文件夹批量导入 .atex 曲谱（桌面 Chrome/Edge 支持直连写回）'
+                      }
+                    >
+                      {mountingLocalDir ? (
+                        <Loader2 size={14} className="sf-spin" />
+                      ) : (
+                        <FolderPlus size={14} />
+                      )}
+                      <span>{supportsLocalDirPicker ? '挂载本地文件夹' : '导入文件夹'}</span>
+                    </button>
+                    {hasPresets && (
                       <button
                         type="button"
-                        className="score-card-main"
+                        className="ghost-btn-sm"
                         onClick={() => {
-                          onSelectScore(s.id);
-                          onClose();
+                          clearFeedback();
+                          onRestorePresets();
+                          setStatusMsg('已恢复/更新内置示例曲谱');
                         }}
                       >
-                        <div className="score-card-title-row">
-                          <span className="score-card-title">{s.title}</span>
-                          {s.isPreset && <span className="tag-pill">内置</span>}
-                        </div>
-                        <span className="score-card-meta">
-                          {s.notesMarkdown.trim() ? '含笔记 · ' : ''}
-                          {s.alphaTex.split('\n').length} 行 alphaTex
-                        </span>
+                        <RotateCcw size={14} />
+                        <span>恢复内置</span>
                       </button>
+                    )}
+                  </div>
 
-                      <div className="score-card-tools">
-                        <button
-                          type="button"
-                          className={`card-tool-btn ${s.favorite ? 'is-fav' : ''}`}
-                          onClick={() => onToggleFavorite(s.id)}
-                          title="收藏置顶"
-                          aria-label="收藏置顶"
-                        >
-                          <Star size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="card-tool-btn is-share"
-                          onClick={() => onShareScore(s)}
-                          title="生成压缩分享链接（纯前端 #hash）"
-                          aria-label={`分享「${s.title}」`}
-                        >
-                          <Share2 size={14} />
-                          <span>分享</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="card-tool-btn"
-                          onClick={() => handleExportAtex(s)}
-                          title="导出为 .atex（纯 alphaTex 曲谱文件）"
-                        >
-                          <FileCode2 size={14} />
-                          <span>.atex</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="card-tool-btn"
-                          onClick={() => handleExportMd(s)}
-                          title="导出为 .md（含说明笔记 + alphatex 代码块）"
-                        >
-                          <FileText size={14} />
-                          <span>.md</span>
-                        </button>
-                        {scores.length > 1 && (
+                  {localScores.length === 0 && (
+                    <div className="info-card">
+                      <p>
+                        当前内置与个人曲库为空，可点击上方「新建空白谱」、「挂载本地文件夹」，或切到「Git」连接远程仓库。
+                      </p>
+                    </div>
+                  )}
+
+                  <ul className="score-list">
+                    {localScores.map((s) => {
+                      const isActive = s.id === activeScoreId;
+                      return (
+                        <li key={s.id} className={`score-card ${isActive ? 'is-active' : ''}`}>
                           <button
                             type="button"
-                            className="card-tool-btn danger"
+                            className="score-card-main"
                             onClick={() => {
-                              if (window.confirm(`确定删除「${s.title}」吗？`)) {
-                                onDeleteScore(s.id);
+                              onSelectScore(s.id);
+                              onClose();
+                            }}
+                          >
+                            <div className="score-card-title-row">
+                              <span className="score-card-title">{s.title}</span>
+                              {s.isPreset && <span className="tag-pill">内置</span>}
+                            </div>
+                            <span className="score-card-meta">
+                              {s.notesMarkdown.trim() ? '含笔记 · ' : ''}
+                              {s.alphaTex.split('\n').length} 行 alphaTex
+                            </span>
+                          </button>
+
+                          <div className="score-card-tools">
+                            <button
+                              type="button"
+                              className={`card-tool-btn ${s.favorite ? 'is-fav' : ''}`}
+                              onClick={() => onToggleFavorite(s.id)}
+                              title="收藏置顶"
+                              aria-label="收藏置顶"
+                            >
+                              <Star size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="card-tool-btn is-share"
+                              onClick={() => onShareScore(s)}
+                              title="生成压缩分享链接（纯前端 #hash）"
+                              aria-label={`分享「${s.title}」`}
+                            >
+                              <Share2 size={14} />
+                              <span>分享</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="card-tool-btn"
+                              onClick={() => handleExportAtex(s)}
+                              title="导出为 .atex（纯 alphaTex 曲谱文件）"
+                            >
+                              <FileCode2 size={14} />
+                              <span>.atex</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="card-tool-btn"
+                              onClick={() => handleExportMd(s)}
+                              title="导出为 .md（含说明笔记 + alphatex 代码块）"
+                            >
+                              <FileText size={14} />
+                              <span>.md</span>
+                            </button>
+                            {scores.length > 1 && (
+                              <button
+                                type="button"
+                                className="card-tool-btn danger"
+                                onClick={() => {
+                                  if (window.confirm(`确定删除「${s.title}」吗？`)) {
+                                    onDeleteScore(s.id);
+                                  }
+                                }}
+                                title="删除曲谱"
+                                aria-label="删除曲谱"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+
+              {/* Scope B: Mounted Local Directory View */}
+              {activeLocalDir && (() => {
+                const perm = localDirPermissions[activeLocalDir.id] ?? {
+                  read: 'prompt',
+                  write: 'prompt',
+                };
+                const needsReauth = perm.read !== 'granted';
+                const isScanning = localDirScanningId === activeLocalDir.id;
+                return (
+                  <div className="git-active-wrap">
+                    <div className="git-source-summary">
+                      <div className="git-summary-top">
+                        <div className="git-summary-title-row">
+                          <span className="git-badge is-local">本地目录</span>
+                          <strong className="git-summary-name">{activeLocalDir.name}</strong>
+                          <span
+                            className={`tag-pill ${
+                              perm.write === 'granted'
+                                ? 'is-cached'
+                                : perm.read === 'granted'
+                                  ? 'is-modified'
+                                  : 'is-update'
+                            }`}
+                          >
+                            {perm.write === 'granted'
+                              ? '可读写'
+                              : perm.read === 'granted'
+                                ? '只读'
+                                : '需重新授权'}
+                          </span>
+                        </div>
+                        <div className="git-summary-icon-actions">
+                          <button
+                            type="button"
+                            className="icon-btn-xs danger"
+                            onClick={() => {
+                              const msg =
+                                localDirStats.dirty > 0
+                                  ? `确定移除挂载「${activeLocalDir.name}」吗？\n\n未修改的缓存曲谱将被移除，${localDirStats.dirty} 首尚未写回硬盘的编辑会自动保留在「内置与个人」中。`
+                                  : `确定移除本地文件夹挂载「${activeLocalDir.name}」吗？（不会删除你硬盘上的任何文件）`;
+                              if (window.confirm(msg)) {
+                                clearFeedback();
+                                void onRemoveLocalDir(activeLocalDir.id, true).then(() => {
+                                  setLocalScope(PERSONAL_LOCAL_SCOPE);
+                                  setStatusMsg(`已移除本地文件夹挂载「${activeLocalDir.name}」`);
+                                });
                               }
                             }}
-                            title="删除曲谱"
-                            aria-label="删除曲谱"
+                            title="移除该文件夹挂载（不删硬盘原文件）"
+                            aria-label="移除该文件夹挂载"
                           >
                             <Trash2 size={14} />
                           </button>
+                        </div>
+                      </div>
+
+                      <div className="git-summary-meta">
+                        <span>
+                          {formatSyncTime(activeLocalDir.lastScannedAt)} · 共{' '}
+                          {activeLocalDir.entries.length} 首 .atex · 已缓存 {localDirStats.cached} 首
+                          {localDirStats.dirty > 0 ? ` · ${localDirStats.dirty} 首待写回` : ''}
+                        </span>
+                      </div>
+
+                      {activeLocalDir.lastError && (
+                        <div className="git-inline-warn">{activeLocalDir.lastError}</div>
+                      )}
+
+                      <div className="git-summary-btns">
+                        <button
+                          type="button"
+                          className={needsReauth ? 'primary-btn-sm' : 'ghost-btn-sm'}
+                          disabled={isScanning}
+                          onClick={() => void handleRescanActiveLocalDir()}
+                        >
+                          <RefreshCw size={13} className={isScanning ? 'sf-spin' : ''} />
+                          <span>
+                            {isScanning
+                              ? '扫描中…'
+                              : needsReauth
+                                ? '重新授权并扫描'
+                                : '重新扫描目录'}
+                          </span>
+                        </button>
+
+                        {localDirStats.dirty > 0 && (
+                          <button
+                            type="button"
+                            className="primary-btn-sm"
+                            disabled={Boolean(localDirWritingId)}
+                            onClick={() => void handleWriteBackAllClick()}
+                          >
+                            <Save size={13} />
+                            <span>全部写回硬盘 ({localDirStats.dirty})</span>
+                          </button>
                         )}
                       </div>
-                    </li>
-                  );
-                })}
-              </ul>
+
+                      <label className="git-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={activeLocalDir.autoWriteBack}
+                          onChange={() => {
+                            clearFeedback();
+                            void onToggleLocalDirAutoWrite(activeLocalDir.id).then((res) => {
+                              if (res.enabled && !res.writeGranted) {
+                                setStatusMsg('已开启自动写回（下次点击「写回硬盘」授予写入权限后生效）');
+                              } else {
+                                setStatusMsg(
+                                  res.enabled
+                                    ? '已开启：在编辑器改谱后将自动写回硬盘原文件'
+                                    : '已关闭自动写回（改谱仅保存在浏览器，可随时手动写回硬盘）',
+                                );
+                              }
+                            });
+                          }}
+                        />
+                        <span>在编辑模式改谱后自动写回硬盘原文件</span>
+                      </label>
+                    </div>
+
+                    {activeLocalDir.entries.length > 0 && (
+                      <div className="git-filter-bar">
+                        {activeLocalDir.entries.length > 4 && (
+                          <div className="git-search-box">
+                            <Search size={13} className="git-search-icon" />
+                            <input
+                              type="text"
+                              className="git-search-input"
+                              value={localDirSearch}
+                              onChange={(e) => setLocalDirSearch(e.target.value)}
+                              placeholder="筛选曲名或子目录…"
+                            />
+                            {localDirSearch && (
+                              <button
+                                type="button"
+                                className="icon-btn-xs"
+                                onClick={() => setLocalDirSearch('')}
+                                aria-label="清空搜索"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {localDirFolderSummary.hasSubfolders && (
+                          <div className="git-folder-chips">
+                            {localDirFolderSummary.folders.map((f) => (
+                              <button
+                                key={f.key}
+                                type="button"
+                                className={`git-folder-chip ${localDirFolder === f.key ? 'is-active' : ''}`}
+                                onClick={() => setLocalDirFolder(f.key)}
+                              >
+                                {f.key !== ALL_FOLDERS_KEY && <Folder size={11} />}
+                                <span>{f.label}</span>
+                                <span className="git-folder-cnt">{f.count}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {activeLocalDir.entries.length === 0 ? (
+                      <div className="info-card">
+                        <p>
+                          该文件夹下暂未扫描到 <code>.atex</code> / <code>.alphatex</code> 曲谱，放入文件后点击上方「重新扫描目录」。
+                        </p>
+                      </div>
+                    ) : filteredLocalDirEntries.length === 0 ? (
+                      <div className="info-card">
+                        <p>没有匹配「{localDirSearch}」的曲谱。</p>
+                      </div>
+                    ) : (
+                      <ul className="score-list">
+                        {filteredLocalDirEntries.map((entry) => {
+                          const cached = localDirCachedByPath.get(entry.path) ?? null;
+                          const isActive = Boolean(cached && cached.id === activeScoreId);
+                          const isOpening =
+                            localDirOpeningKey === `${activeLocalDir.id}:${entry.path}`;
+                          const isDirty = Boolean(cached?.localDirDirty);
+                          const isWriting = Boolean(cached && localDirWritingId === cached.id);
+                          const diskChanged = Boolean(
+                            cached &&
+                              !isDirty &&
+                              typeof cached.localDirLastModified === 'number' &&
+                              cached.localDirLastModified !== entry.lastModified,
+                          );
+                          const displayTitle = cached?.title || entry.name;
+
+                          return (
+                            <li
+                              key={entry.path}
+                              className={`score-card local-dir-card ${isActive ? 'is-active' : ''}`}
+                            >
+                              <button
+                                type="button"
+                                className="score-card-main"
+                                disabled={isOpening}
+                                onClick={() => void handleOpenLocalDirClick(entry)}
+                              >
+                                <div className="score-card-title-row">
+                                  {isOpening && <Loader2 size={13} className="sf-spin" />}
+                                  <span className="score-card-title">{displayTitle}</span>
+                                  {isDirty ? (
+                                    <span className="tag-pill is-modified">待写回</span>
+                                  ) : diskChanged ? (
+                                    <span className="tag-pill is-update">磁盘已更新</span>
+                                  ) : cached ? (
+                                    <span className="tag-pill is-cached">已同步</span>
+                                  ) : (
+                                    <span className="tag-pill is-remote">
+                                      <HardDrive size={10} />
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="score-card-meta">
+                                  {entry.folder ? `${entry.folder}/` : ''}
+                                  {entry.fileName}
+                                  {entry.size > 0
+                                    ? ` · ${
+                                        entry.size < 1024
+                                          ? `${entry.size} B`
+                                          : `${(entry.size / 1024).toFixed(1)} KB`
+                                      }`
+                                    : ''}
+                                </span>
+                              </button>
+
+                              {cached && (
+                                <div className="score-card-tools">
+                                  <button
+                                    type="button"
+                                    className={`card-tool-btn ${cached.favorite ? 'is-fav' : ''}`}
+                                    onClick={() => onToggleFavorite(cached.id)}
+                                    title="收藏置顶"
+                                    aria-label="收藏置顶"
+                                  >
+                                    <Star size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="card-tool-btn is-share"
+                                    onClick={() => onShareScore(cached)}
+                                    title="生成压缩分享链接"
+                                  >
+                                    <Share2 size={14} />
+                                    <span>分享</span>
+                                  </button>
+                                  {isDirty && (
+                                    <button
+                                      type="button"
+                                      className="card-tool-btn is-write"
+                                      disabled={isWriting}
+                                      onClick={() =>
+                                        void handleWriteBackSingle(cached.id, displayTitle)
+                                      }
+                                      title="将当前修改写回本地磁盘原文件"
+                                    >
+                                      {isWriting ? (
+                                        <Loader2 size={12} className="sf-spin" />
+                                      ) : (
+                                        <Save size={12} />
+                                      )}
+                                      <span>写回硬盘</span>
+                                    </button>
+                                  )}
+                                  {(diskChanged || isDirty) && (
+                                    <button
+                                      type="button"
+                                      className="card-tool-btn"
+                                      disabled={isOpening}
+                                      onClick={() => {
+                                        if (
+                                          isDirty &&
+                                          !window.confirm(
+                                            `确定放弃尚未写回的修改，并重新读取硬盘上的「${entry.fileName}」吗？`,
+                                          )
+                                        ) {
+                                          return;
+                                        }
+                                        void handleOpenLocalDirClick(entry, { forceReload: true });
+                                      }}
+                                      title="从磁盘重新读取最新文件"
+                                    >
+                                      <RefreshCw size={12} />
+                                      <span>{isDirty ? '从磁盘重置' : '重载'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 

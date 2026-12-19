@@ -10,6 +10,8 @@ import type {
   FollowHandMode,
   GitRemoteEntry,
   GitSourceConfig,
+  LocalDirEntry,
+  LocalDirSourceConfig,
   LoopRange,
   MidiPrefs,
   ScoreRecord,
@@ -23,18 +25,24 @@ import {
   DEFAULT_MIDI_PREFS,
   DEFAULT_PREFS,
   createBackupPayload,
+  deleteLocalDirHandle,
   deleteScore,
   deleteSoundFont,
   generateGitSourceId,
+  generateLocalDirSourceId,
   generateScoreId,
   generateSoundFontId,
+  getLocalDirHandle,
   getSoundFontData,
   importBackupPayload,
   initLibrary,
   listGitSources,
+  listLocalDirSources,
   listSoundFontMetas,
   restorePresets,
   saveGitSources,
+  saveLocalDirHandle,
+  saveLocalDirSources,
   savePrefs,
   saveScore,
   saveSoundFont,
@@ -59,6 +67,16 @@ import {
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
 import { fetchGitRawScore, syncGitSourceIndex } from './engine/gitSource';
+import {
+  ensureDirectoryPermission,
+  pickLocalDirectory,
+  queryDirectoryPermission,
+  readLocalDirScore,
+  scanLocalDirectory,
+  writeLocalDirScore,
+  type FsDirectoryHandle,
+  type FsPermissionState,
+} from './engine/localDirSource';
 import { LivePianoEngine } from './engine/livePianoAudio';
 import { MetronomeClicker } from './engine/metronomeAudio';
 import { midiToScientific } from './engine/musicTheory';
@@ -204,6 +222,15 @@ export function App() {
     total: number;
   } | null>(null);
   const gitBatchAbortRef = useRef<AbortController | null>(null);
+  const [localDirSources, setLocalDirSources] = useState<LocalDirSourceConfig[]>([]);
+  const localDirSourcesRef = useRef<LocalDirSourceConfig[]>(localDirSources);
+  localDirSourcesRef.current = localDirSources;
+  const [localDirPermissions, setLocalDirPermissions] = useState<
+    Record<string, { read: FsPermissionState; write: FsPermissionState }>
+  >({});
+  const [localDirScanningId, setLocalDirScanningId] = useState<string | null>(null);
+  const [localDirOpeningKey, setLocalDirOpeningKey] = useState<string | null>(null);
+  const [localDirWritingId, setLocalDirWritingId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<UserPrefs>(DEFAULT_PREFS);
 
   const initialAlphaTex = PRESET_SCORES[0]?.alphaTex ?? BLANK_SCORE_TEMPLATE;
@@ -334,14 +361,31 @@ export function App() {
       initLibrary(),
       listSoundFontMetas().catch(() => [] as SoundFontMeta[]),
       listGitSources().catch(() => [] as GitSourceConfig[]),
+      listLocalDirSources().catch(() => [] as LocalDirSourceConfig[]),
     ])
-      .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas, savedGitSources]) => {
+      .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas, savedGitSources, savedLocalDirs]) => {
         if (cancelled) return;
         setScores(dbScores);
         setPrefs(dbPrefs);
         setSoundFontMetas(sfMetas);
         setGitSources(savedGitSources);
+        setLocalDirSources(savedLocalDirs);
         setPrefsLoaded(true);
+
+        // Passively query stored directory handle permissions (no user gesture required)
+        if (savedLocalDirs.length > 0) {
+          void Promise.all(
+            savedLocalDirs.map(async (dir) => {
+              const handle = await getLocalDirHandle<FsDirectoryHandle>(dir.id);
+              const read = await queryDirectoryPermission(handle, 'read');
+              const write = await queryDirectoryPermission(handle, 'readwrite');
+              return [dir.id, { read, write }] as const;
+            }),
+          ).then((pairs) => {
+            if (cancelled) return;
+            setLocalDirPermissions(Object.fromEntries(pairs));
+          });
+        }
         // Do not clobber a shared link currently loading or being previewed
         if (pendingShareHashRef.current || sharedPreviewRef.current) {
           return;
@@ -1345,10 +1389,62 @@ export function App() {
           alphaTex: nextText,
           title: parsedTitle || current.title,
           remoteLocalModified: current.remoteSourceId ? true : current.remoteLocalModified,
+          localDirDirty: current.localDirSourceId ? true : current.localDirDirty,
           updatedAt: Date.now(),
         };
-        setScores((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        const nextWithDraft = scoresRef.current.map((s) => (s.id === updated.id ? updated : s));
+        scoresRef.current = nextWithDraft;
+        setScores(nextWithDraft);
         void saveScore(updated);
+
+        // If editing a score from a mounted local directory with autoWriteBack enabled
+        // and readwrite already granted, seamlessly flush back to disk.
+        if (updated.localDirSourceId && updated.localDirPath) {
+          const dirId = updated.localDirSourceId;
+          const relPath = updated.localDirPath;
+          const dirCfg = localDirSourcesRef.current.find((d) => d.id === dirId);
+          if (dirCfg?.autoWriteBack) {
+            void (async () => {
+              try {
+                const handle = await getLocalDirHandle<FsDirectoryHandle>(dirId);
+                if (!handle) return;
+                const perm = await queryDirectoryPermission(handle, 'readwrite');
+                if (perm !== 'granted') return;
+                const written = await writeLocalDirScore(handle, relPath, nextText);
+                const latest = scoresRef.current.find((s) => s.id === updated.id);
+                if (!latest || latest.alphaTex !== nextText) return;
+                const cleanScore: ScoreRecord = {
+                  ...latest,
+                  localDirDirty: false,
+                  localDirLastModified: written.lastModified,
+                };
+                await saveScore(cleanScore);
+                const nextScores = scoresRef.current.map((s) =>
+                  s.id === cleanScore.id ? cleanScore : s,
+                );
+                scoresRef.current = nextScores;
+                setScores(nextScores);
+                const nextDirs = localDirSourcesRef.current.map((d) =>
+                  d.id === dirId
+                    ? {
+                        ...d,
+                        entries: d.entries.map((e) =>
+                          e.path === relPath
+                            ? { ...e, lastModified: written.lastModified, size: written.size }
+                            : e,
+                        ),
+                      }
+                    : d,
+                );
+                localDirSourcesRef.current = nextDirs;
+                setLocalDirSources(nextDirs);
+                await saveLocalDirSources(nextDirs);
+              } catch (err) {
+                console.warn('[App] Auto write-back to local file failed:', err);
+              }
+            })();
+          }
+        }
       }, 600);
     },
     [updatePrefs],
@@ -2198,6 +2294,418 @@ export function App() {
     gitBatchAbortRef.current?.abort();
   }, []);
 
+  const persistLocalDirSources = useCallback(async (next: LocalDirSourceConfig[]) => {
+    localDirSourcesRef.current = next;
+    setLocalDirSources(next);
+    await saveLocalDirSources(next);
+  }, []);
+
+  const refreshLocalDirPermissionState = useCallback(
+    async (sourceId: string, handle: FsDirectoryHandle | null) => {
+      const read = await queryDirectoryPermission(handle, 'read');
+      const write = await queryDirectoryPermission(handle, 'readwrite');
+      setLocalDirPermissions((prev) => ({ ...prev, [sourceId]: { read, write } }));
+      return { read, write };
+    },
+    [],
+  );
+
+  const handleMountLocalDir = useCallback(async (): Promise<{
+    source: LocalDirSourceConfig;
+    truncated: boolean;
+    reused: boolean;
+  } | null> => {
+    const handle = await pickLocalDirectory();
+    if (!handle) return null;
+
+    // Reuse existing entry if user picked an already-mounted directory
+    let existingSource: LocalDirSourceConfig | null = null;
+    if (typeof handle.isSameEntry === 'function') {
+      for (const cur of localDirSourcesRef.current) {
+        const savedHandle = await getLocalDirHandle<FsDirectoryHandle>(cur.id);
+        if (savedHandle) {
+          try {
+            if (await handle.isSameEntry(savedHandle)) {
+              existingSource = cur;
+              break;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    const sourceId = existingSource?.id ?? generateLocalDirSourceId();
+    setLocalDirScanningId(sourceId);
+    try {
+      await saveLocalDirHandle(sourceId, handle);
+      const perms = await refreshLocalDirPermissionState(sourceId, handle);
+      const scanned = await scanLocalDirectory(handle);
+      const finalized: LocalDirSourceConfig = {
+        id: sourceId,
+        name: existingSource?.name || handle.name || '本地文件夹',
+        autoWriteBack: existingSource?.autoWriteBack ?? perms.write === 'granted',
+        lastScannedAt: Date.now(),
+        lastError: null,
+        entries: scanned.entries,
+      };
+      const nextList = existingSource
+        ? localDirSourcesRef.current.map((d) => (d.id === sourceId ? finalized : d))
+        : [finalized, ...localDirSourcesRef.current];
+      await persistLocalDirSources(nextList);
+      return {
+        source: finalized,
+        truncated: scanned.truncated,
+        reused: Boolean(existingSource),
+      };
+    } finally {
+      setLocalDirScanningId((cur) => (cur === sourceId ? null : cur));
+    }
+  }, [persistLocalDirSources, refreshLocalDirPermissionState]);
+
+  const handleRescanLocalDir = useCallback(
+    async (
+      sourceId: string,
+    ): Promise<{ added: number; updated: number; total: number; truncated: boolean }> => {
+      const target = localDirSourcesRef.current.find((d) => d.id === sourceId);
+      if (!target) {
+        throw new Error('找不到对应的本地文件夹挂载');
+      }
+      const handle = await getLocalDirHandle<FsDirectoryHandle>(sourceId);
+      if (!handle) {
+        throw new Error('浏览器未保留该文件夹访问句柄，请重新点击「挂载文件夹」选择目录');
+      }
+      setLocalDirScanningId(sourceId);
+      try {
+        const readOk = await ensureDirectoryPermission(handle, 'read');
+        await refreshLocalDirPermissionState(sourceId, handle);
+        if (!readOk) {
+          throw new Error('未获得文件夹读取权限，请在浏览器弹窗中允许访问');
+        }
+        const scanned = await scanLocalDirectory(handle);
+        const prevMap = new Map(target.entries.map((e) => [e.path, e]));
+        let added = 0;
+        let updated = 0;
+        for (const entry of scanned.entries) {
+          const prev = prevMap.get(entry.path);
+          if (!prev) added += 1;
+          else if (prev.lastModified !== entry.lastModified || prev.size !== entry.size) {
+            updated += 1;
+          }
+        }
+        const finalized: LocalDirSourceConfig = {
+          ...target,
+          lastScannedAt: Date.now(),
+          lastError: null,
+          entries: scanned.entries,
+        };
+        const nextList = localDirSourcesRef.current.map((d) => (d.id === sourceId ? finalized : d));
+        await persistLocalDirSources(nextList);
+        return {
+          added,
+          updated,
+          total: scanned.entries.length,
+          truncated: scanned.truncated,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '扫描本地文件夹失败';
+        const errored = localDirSourcesRef.current.map((d) =>
+          d.id === sourceId ? { ...d, lastError: msg } : d,
+        );
+        await persistLocalDirSources(errored);
+        throw err;
+      } finally {
+        setLocalDirScanningId((cur) => (cur === sourceId ? null : cur));
+      }
+    },
+    [persistLocalDirSources, refreshLocalDirPermissionState],
+  );
+
+  const handleToggleLocalDirAutoWrite = useCallback(
+    async (sourceId: string): Promise<{ enabled: boolean; writeGranted: boolean }> => {
+      const target = localDirSourcesRef.current.find((d) => d.id === sourceId);
+      if (!target) return { enabled: false, writeGranted: false };
+      const nextEnabled = !target.autoWriteBack;
+      let writeGranted = localDirPermissions[sourceId]?.write === 'granted';
+      if (nextEnabled) {
+        const handle = await getLocalDirHandle<FsDirectoryHandle>(sourceId);
+        if (handle) {
+          writeGranted = await ensureDirectoryPermission(handle, 'readwrite');
+          await refreshLocalDirPermissionState(sourceId, handle);
+        }
+      }
+      const nextList = localDirSourcesRef.current.map((d) =>
+        d.id === sourceId ? { ...d, autoWriteBack: nextEnabled } : d,
+      );
+      await persistLocalDirSources(nextList);
+      return { enabled: nextEnabled, writeGranted };
+    },
+    [localDirPermissions, persistLocalDirSources, refreshLocalDirPermissionState],
+  );
+
+  const handleRemoveLocalDir = useCallback(
+    async (sourceId: string, removeCachedScores: boolean) => {
+      const nextDirs = localDirSourcesRef.current.filter((d) => d.id !== sourceId);
+      await persistLocalDirSources(nextDirs);
+      await deleteLocalDirHandle(sourceId);
+      setLocalDirPermissions((prev) => {
+        const copy = { ...prev };
+        delete copy[sourceId];
+        return copy;
+      });
+
+      const curScores = scoresRef.current;
+      const matching = curScores.filter((s) => s.localDirSourceId === sourceId);
+      if (matching.length === 0) return;
+
+      const updatedScores: ScoreRecord[] = [];
+      let remainingCount = curScores.length;
+      for (const s of curScores) {
+        if (s.localDirSourceId !== sourceId) {
+          updatedScores.push(s);
+          continue;
+        }
+        const canDelete = removeCachedScores && !s.localDirDirty && remainingCount > 1;
+        if (canDelete) {
+          await deleteScore(s.id);
+          remainingCount -= 1;
+        } else {
+          const detached: ScoreRecord = {
+            ...s,
+            localDirSourceId: undefined,
+            localDirPath: undefined,
+            localDirLastModified: undefined,
+            localDirFolder: undefined,
+            localDirDirty: undefined,
+          };
+          await saveScore(detached);
+          updatedScores.push(detached);
+        }
+      }
+
+      scoresRef.current = updatedScores;
+      setScores(updatedScores);
+      if (
+        prefs.activeScoreId &&
+        !updatedScores.some((s) => s.id === prefs.activeScoreId) &&
+        updatedScores[0]
+      ) {
+        selectScoreById(updatedScores[0].id, updatedScores);
+      }
+    },
+    [persistLocalDirSources, prefs.activeScoreId, selectScoreById],
+  );
+
+  const handleOpenLocalDirScore = useCallback(
+    async (
+      source: LocalDirSourceConfig,
+      entry: LocalDirEntry,
+      options?: { forceReload?: boolean },
+    ): Promise<{ fromCache: boolean }> => {
+      const existing = scoresRef.current.find(
+        (s) => s.localDirSourceId === source.id && s.localDirPath === entry.path,
+      );
+
+      if (existing && !options?.forceReload && existing.localDirDirty) {
+        selectScoreById(existing.id, scoresRef.current);
+        return { fromCache: true };
+      }
+
+      const openKey = `${source.id}:${entry.path}`;
+      setLocalDirOpeningKey(openKey);
+      try {
+        const handle = await getLocalDirHandle<FsDirectoryHandle>(source.id);
+        if (!handle) {
+          if (existing && !options?.forceReload) {
+            selectScoreById(existing.id, scoresRef.current);
+            return { fromCache: true };
+          }
+          throw new Error('找不到文件夹访问句柄，请重新挂载该本地文件夹');
+        }
+
+        const readOk = await ensureDirectoryPermission(handle, 'read');
+        await refreshLocalDirPermissionState(source.id, handle);
+        if (!readOk) {
+          if (existing && !options?.forceReload) {
+            selectScoreById(existing.id, scoresRef.current);
+            return { fromCache: true };
+          }
+          throw new Error('未授予本地文件夹读取权限');
+        }
+
+        const loaded = await readLocalDirScore(handle, entry.path);
+        const trimmed = loaded.text.trim();
+        if (!trimmed) {
+          throw new Error(`本地文件「${entry.fileName}」内容为空`);
+        }
+
+        if (
+          existing &&
+          !options?.forceReload &&
+          existing.alphaTex === trimmed &&
+          existing.localDirLastModified === loaded.lastModified
+        ) {
+          selectScoreById(existing.id, scoresRef.current);
+          return { fromCache: true };
+        }
+
+        const title = extractAlphaTexTitle(trimmed) || entry.name;
+        const now = Date.now();
+        const record: ScoreRecord = existing
+          ? {
+              ...existing,
+              title,
+              alphaTex: trimmed,
+              sourceFileName: entry.fileName,
+              localDirSourceId: source.id,
+              localDirPath: entry.path,
+              localDirLastModified: loaded.lastModified,
+              localDirFolder: entry.folder,
+              localDirDirty: false,
+              updatedAt: now,
+            }
+          : {
+              id: generateScoreId(),
+              title,
+              alphaTex: trimmed,
+              notesMarkdown: '',
+              sourceFileName: entry.fileName,
+              localDirSourceId: source.id,
+              localDirPath: entry.path,
+              localDirLastModified: loaded.lastModified,
+              localDirFolder: entry.folder,
+              localDirDirty: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+        await saveScore(record);
+        const nextList = existing
+          ? scoresRef.current.map((s) => (s.id === record.id ? record : s))
+          : [record, ...scoresRef.current];
+        scoresRef.current = nextList;
+        setScores(nextList);
+
+        // Keep entry metadata fresh in source index
+        if (entry.lastModified !== loaded.lastModified || entry.size !== loaded.size) {
+          const nextDirs = localDirSourcesRef.current.map((d) =>
+            d.id === source.id
+              ? {
+                  ...d,
+                  entries: d.entries.map((e) =>
+                    e.path === entry.path
+                      ? { ...e, lastModified: loaded.lastModified, size: loaded.size }
+                      : e,
+                  ),
+                }
+              : d,
+          );
+          await persistLocalDirSources(nextDirs);
+        }
+
+        selectScoreById(record.id, nextList);
+        return { fromCache: false };
+      } catch (err) {
+        if (existing && !options?.forceReload) {
+          selectScoreById(existing.id, scoresRef.current);
+          return { fromCache: true };
+        }
+        throw err;
+      } finally {
+        setLocalDirOpeningKey((cur) => (cur === openKey ? null : cur));
+      }
+    },
+    [persistLocalDirSources, refreshLocalDirPermissionState, selectScoreById],
+  );
+
+  const handleWriteBackLocalDirScore = useCallback(
+    async (scoreId: string): Promise<void> => {
+      const target = scoresRef.current.find((s) => s.id === scoreId);
+      if (!target || !target.localDirSourceId || !target.localDirPath) {
+        throw new Error('该曲谱未关联本地磁盘文件');
+      }
+      const dirId = target.localDirSourceId;
+      const relPath = target.localDirPath;
+      const handle = await getLocalDirHandle<FsDirectoryHandle>(dirId);
+      if (!handle) {
+        throw new Error('找不到文件夹访问句柄，请重新挂载该文件夹后再写回');
+      }
+
+      setLocalDirWritingId(scoreId);
+      try {
+        const writeOk = await ensureDirectoryPermission(handle, 'readwrite');
+        await refreshLocalDirPermissionState(dirId, handle);
+        if (!writeOk) {
+          throw new Error('未获得文件夹写入权限，请在浏览器弹窗中允许修改文件');
+        }
+        const textToWrite =
+          !sharedPreviewRef.current && activeScoreRef.current?.id === scoreId
+            ? draftAlphaTex
+            : target.alphaTex;
+        const written = await writeLocalDirScore(handle, relPath, textToWrite);
+        const updatedScore: ScoreRecord = {
+          ...target,
+          alphaTex: textToWrite,
+          localDirDirty: false,
+          localDirLastModified: written.lastModified,
+          updatedAt: Date.now(),
+        };
+        await saveScore(updatedScore);
+        const nextScores = scoresRef.current.map((s) => (s.id === scoreId ? updatedScore : s));
+        scoresRef.current = nextScores;
+        setScores(nextScores);
+
+        const nextDirs = localDirSourcesRef.current.map((d) =>
+          d.id === dirId
+            ? {
+                ...d,
+                entries: d.entries.map((e) =>
+                  e.path === relPath
+                    ? { ...e, lastModified: written.lastModified, size: written.size }
+                    : e,
+                ),
+              }
+            : d,
+        );
+        await persistLocalDirSources(nextDirs);
+      } finally {
+        setLocalDirWritingId((cur) => (cur === scoreId ? null : cur));
+      }
+    },
+    [draftAlphaTex, persistLocalDirSources, refreshLocalDirPermissionState],
+  );
+
+  const handleWriteBackAllInLocalDir = useCallback(
+    async (sourceId: string): Promise<{ written: number; failed: number }> => {
+      const dirtyScores = scoresRef.current.filter(
+        (s) => s.localDirSourceId === sourceId && s.localDirDirty && s.localDirPath,
+      );
+      if (dirtyScores.length === 0) return { written: 0, failed: 0 };
+      const handle = await getLocalDirHandle<FsDirectoryHandle>(sourceId);
+      if (!handle) {
+        throw new Error('找不到文件夹访问句柄，请重新挂载文件夹');
+      }
+      const writeOk = await ensureDirectoryPermission(handle, 'readwrite');
+      await refreshLocalDirPermissionState(sourceId, handle);
+      if (!writeOk) {
+        throw new Error('未获得文件夹写入权限');
+      }
+      let written = 0;
+      let failed = 0;
+      for (const s of dirtyScores) {
+        try {
+          await handleWriteBackLocalDirScore(s.id);
+          written += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      return { written, failed };
+    },
+    [handleWriteBackLocalDirScore, refreshLocalDirPermissionState],
+  );
+
   const handleSaveNotes = (nextNotes: string) => {
     if (sharedPreviewRef.current) {
       setSharedPreview((prev) => {
@@ -2963,6 +3471,11 @@ export function App() {
         gitSyncingSourceId={gitSyncingSourceId}
         gitOpeningKey={gitOpeningKey}
         gitBatchCache={gitBatchCache}
+        localDirSources={localDirSources}
+        localDirPermissions={localDirPermissions}
+        localDirScanningId={localDirScanningId}
+        localDirOpeningKey={localDirOpeningKey}
+        localDirWritingId={localDirWritingId}
         onClose={() => setLibraryOpen(false)}
         onSelectScore={(id) => selectScoreById(id)}
         onCreateBlank={() => void handleCreateBlank()}
@@ -2984,6 +3497,13 @@ export function App() {
         onOpenRemoteScore={handleOpenRemoteScore}
         onBatchCacheGitSource={handleBatchCacheGitSource}
         onCancelBatchCache={handleCancelBatchCache}
+        onMountLocalDir={handleMountLocalDir}
+        onRescanLocalDir={handleRescanLocalDir}
+        onToggleLocalDirAutoWrite={handleToggleLocalDirAutoWrite}
+        onRemoveLocalDir={handleRemoveLocalDir}
+        onOpenLocalDirScore={handleOpenLocalDirScore}
+        onWriteBackLocalDirScore={handleWriteBackLocalDirScore}
+        onWriteBackAllInLocalDir={handleWriteBackAllInLocalDir}
       />
 
       <NotesDrawer

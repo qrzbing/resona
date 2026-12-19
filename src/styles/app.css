@@ -3271,6 +3271,9 @@ button {
 .git-provider-dot.is-gitea {
   background: #10b981;
 }
+.git-provider-dot.is-local {
+  background: #f59e0b;
+}
 
 .git-form-card {
   border: 1px solid var(--border-subtle);
@@ -3362,6 +3365,21 @@ button {
 
 [data-theme='dark'] .git-badge.is-gitea {
   color: #6ee7b7;
+}
+
+.git-badge.is-local {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #b45309;
+}
+
+[data-theme='dark'] .git-badge.is-local {
+  color: #fcd34d;
+}
+
+.card-tool-btn.is-write {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: var(--ok-bg);
 }
 
 .git-provider-row {

@@ -33,6 +33,24 @@ export interface GitSourceConfig {
   entries: GitRemoteEntry[];
 }
 
+export interface LocalDirEntry {
+  path: string; // relative path within mounted directory, e.g. "hoyomix/fontaine/song.atex"
+  folder: string; // parent subfolder path, e.g. "" or "hoyomix/fontaine"
+  name: string; // filename without extension
+  fileName: string; // basename with extension
+  size: number;
+  lastModified: number; // File.lastModified timestamp (ms)
+}
+
+export interface LocalDirSourceConfig {
+  id: string;
+  name: string;
+  autoWriteBack: boolean;
+  lastScannedAt?: number;
+  lastError?: string | null;
+  entries: LocalDirEntry[];
+}
+
 export interface MidiPrefs {
   midiOutEnabled: boolean;
   midiOutDeviceId: string | null;
@@ -92,6 +110,11 @@ export interface ScoreRecord {
   remoteFolder?: string;
   remoteSyncedAt?: number;
   remoteLocalModified?: boolean;
+  localDirSourceId?: string;
+  localDirPath?: string;
+  localDirLastModified?: number;
+  localDirFolder?: string;
+  localDirDirty?: boolean;
   createdAt: number;
   updatedAt: number;
 }

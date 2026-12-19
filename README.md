@@ -64,11 +64,12 @@ Try it online at **[https://resona.honkai.today/](https://resona.honkai.today/)*
 - **Automatic Compatibility Patching**: Normalizes stereo sample types, missing Bank 0 Preset 0 headers, and FluidSynth/MuseScore attenuation & filter curves for TinySoundFont.
 - **Whitelisted Streaming Proxy**: Built-in `/api/soundfont-proxy` (both Node.js and Cloudflare Pages Function) streams whitelisted open-source SoundFonts cleanly without CORS errors or bloating the frontend bundle.
 
-### 7. Remote Git Score Libraries (GitHub & Self-Hosted Gitea / Forgejo)
-- **Zero-Backend Multi-Device Sync**: Connect public or private **GitHub** repositories and self-hosted **Gitea / Forgejo** instances (including private LAN / Tailscale HTTPS servers unreachable from the public internet — requests go straight from your device's browser).
+### 7. Local Folder Direct Connect & Remote Git Libraries
+- **Local Folder Direct Connect (File System Access API)**: Mount any local folder on disk (including your Obsidian Vault or personal score folders) directly inside the **Local** tab. Recursively indexes `.atex` / `.alphatex` across nested subfolders (skipping `.git`, `.obsidian`, `node_modules`), detects external edits on disk, and supports optional **auto write-back** or one-click manual write-back straight to disk. Falls back cleanly to batch folder import on browsers without `showDirectoryPicker`.
+- **Zero-Backend Multi-Device Git Sync (GitHub & Self-Hosted Gitea / Forgejo)**: Connect public or private **GitHub** repositories and self-hosted **Gitea / Forgejo** instances (including private LAN / Tailscale HTTPS servers unreachable from the public internet — requests go straight from your device's browser).
 - **Subfolder Scopes & Tree Filtering**: Point directly at a whole repo or any nested subfolder (e.g., `https://github.com/user/my-music/hoyomix`, `/tree/main/hoyomix`, or Gitea `/src/branch/main/hoyomix`). Indexes `.atex` / `.alphatex` scores in 1 recursive tree call with instant subfolder chips and search.
 - **SHA Incremental Offline Cache**: Tracks Git blob SHAs in IndexedDB — already-cached scores open instantaneously offline with zero network calls, detects upstream changes (`Update available`), supports one-tap batch offline caching, and protects local edits from accidental overwrites.
-- **Privacy First**: Optional Personal Access Tokens (PAT) are stored strictly in local browser storage and are never included in JSON backup exports.
+- **Privacy First**: Optional Personal Access Tokens (PAT) and OS directory handles are stored strictly in local browser storage and are never included in JSON backup exports.
 
 ### 8. Local-First Library, Obsidian Workflow & Serverless Share Links
 - **Built-in Open Piano Scores**: Ships with 6 complete two-hand piano `alphaTex` scores in [`scores/`](./scores) ready to play and practice immediately.
@@ -216,7 +217,8 @@ resona/
         ├── musicTheory.ts       # Key signatures, Movable/Fixed-Do solfege, Jianpu, pitch helpers
         ├── markdownCodec.ts     # .md / .atex parser & Obsidian-compatible lossless exporter
         ├── shareLink.ts         # deflate-raw + Base64URL hash encoder/decoder
-        └── gitSource.ts         # GitHub & Gitea/Forgejo URL parser, tree indexer & raw fetcher
+        ├── gitSource.ts         # GitHub & Gitea/Forgejo URL parser, tree indexer & raw fetcher
+        └── localDirSource.ts    # File System Access API local folder scanner, reader & write-back
 ```
 
 ---
