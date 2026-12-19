@@ -306,7 +306,7 @@ export function hasShareHash(hash: string): boolean {
 export async function decodeScoreShareInput(input: string): Promise<DecodedSharedScore> {
   const token = extractShareToken(input);
   if (!token) {
-    throw new Error('未识别到有效的 PianoBoard 分享链接');
+    throw new Error('未识别到有效的 Resona 分享链接');
   }
 
   if (token.value.length > SHARE_MAX_HASH_CHARS) {
@@ -395,7 +395,7 @@ export async function decodeScoreShareInput(input: string): Promise<DecodedShare
 }
 
 export function formatMarkdownShareLink(title: string, url: string): string {
-  const safeTitle = (title.trim() || 'PianoBoard 曲谱').replace(/[[\]]/g, '\\$&');
+  const safeTitle = (title.trim() || 'Resona 曲谱').replace(/[[\]]/g, '\\$&');
   return `[${safeTitle}](${url})`;
 }
 

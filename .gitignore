@@ -7,6 +7,4 @@ dist-ssr
 .env.*
 public/font
 public/soundfont
-scores/*.atex
-.gitignore
 /.wrangler/

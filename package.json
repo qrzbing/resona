@@ -1,7 +1,13 @@
 {
-  "name": "piano-board",
+  "name": "resona",
   "private": true,
   "version": "1.0.0",
+  "license": "MIT",
+  "homepage": "https://piano.honkai.today/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qrzbing/resona.git"
+  },
   "description": "Mobile-first PWA for learning staff notation and alphaTex simultaneously with bidirectional character-staff sync",
   "type": "module",
   "scripts": {

@@ -475,7 +475,7 @@ export function LibraryDrawer({
                   rows={6}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="粘贴纯 alphaTex 代码、含 ```alphatex 围栏的 Markdown 笔记，或 PianoBoard 分享链接..."
+                  placeholder="粘贴纯 alphaTex 代码、含 ```alphatex 围栏的 Markdown 笔记，或 Resona 分享链接..."
                 />
                 <button
                   type="button"

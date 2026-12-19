@@ -1828,7 +1828,7 @@ export function App() {
     const stamp = new Date().toISOString().slice(0, 10);
     triggerFileDownload(
       JSON.stringify(payload, null, 2),
-      `piano-board-backup-${stamp}.json`,
+      `resona-backup-${stamp}.json`,
       'application/json;charset=utf-8',
     );
   };
@@ -1990,7 +1990,7 @@ export function App() {
   return (
     <div className="app-shell" style={rootStyle}>
       <TopBar
-        title={displayedScore?.title ?? (extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard')}
+        title={displayedScore?.title ?? (extractAlphaTexTitle(draftAlphaTex) || 'Resona')}
         editorMode={editorMode}
         theme={prefs.theme}
         hasNotes={Boolean(displayedScore?.notesMarkdown?.trim())}
@@ -2014,7 +2014,7 @@ export function App() {
         onOpenShare={() => {
           const base = displayedScore ?? {
             id: 'draft',
-            title: extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard 曲谱',
+            title: extractAlphaTexTitle(draftAlphaTex) || 'Resona 曲谱',
             alphaTex: draftAlphaTex,
             notesMarkdown: '',
             createdAt: Date.now(),

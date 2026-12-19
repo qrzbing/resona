@@ -25,8 +25,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192.png', 'pwa-512.png'],
       manifest: {
-        name: 'PianoBoard · 五线谱 × alphaTex',
-        short_name: 'PianoBoard',
+        name: 'Resona · 五线谱 × alphaTex',
+        short_name: 'Resona',
         description: '移动端五线谱与 alphaTex 双向同步学习软件',
         theme_color: '#FBF8F1',
         background_color: '#FBF8F1',

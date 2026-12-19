@@ -38,7 +38,7 @@ function requestUpstream(urlString, method, signal, redirectsLeft = 5) {
     const target = new URL(urlString);
     const isHttps = target.protocol === 'https:';
     const proxy = getProxyUrl(target);
-    const headers = { 'User-Agent': 'PianoBoard-SoundFont-Proxy/1.0' };
+    const headers = { 'User-Agent': 'Resona-SoundFont-Proxy/1.0' };
     let settled = false;
 
     const fail = (err) => {

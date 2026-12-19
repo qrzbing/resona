@@ -39,7 +39,7 @@ export async function onRequest(context) {
       const upstream = await fetch(targetUrl, {
         method,
         redirect: 'follow',
-        headers: { 'User-Agent': 'PianoBoard-SoundFont-Proxy/1.0' },
+        headers: { 'User-Agent': 'Resona-SoundFont-Proxy/1.0' },
       });
       if (upstream.ok) {
         const headers = new Headers({

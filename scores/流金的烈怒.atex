@@ -1,0 +1,429 @@
+\title "流金的烈怒 (Wrathful Streaming Gold)"
+\artist "苑迪萌 曲 / 梅特纳的萍卡美娜 改编"
+\tempo 130
+\track "Piano"
+  \instrument acousticgrandpiano
+
+  // =========================================================================
+  // 右手 Right Hand (Staff 1 · Treble Clef · G minor · M1-136)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef G2
+  \ks Gminor
+  \ts common
+  \beaming (8 4 4)
+  \beaming (16 4 4 4 4)
+
+  \voice
+  // --- M1-M8: 引子 · 暗涌脉冲 (fp -> cresc. poco a poco) ---
+  \section ("Intro" "引子 · 暗涌脉冲 (M1-8)")
+  D4{ac}.8{dy fp} D4.8 A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 |
+  A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 |
+  (Eb4 G4).8{txt "cresc. poco a poco"} C4.8 G4.8 C4.8 G4.8 C4.8 G4.8 C4.8 |
+  Eb5{ten}.8 Eb4.8 G4.8 C4.8 Eb4{ten}.8 C4.8 G4.8 C4.8 |
+  D4{ac}.8 D4.8 A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 |
+  A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 A4.8 D4.8 |
+  (G4 Bb4).8 Eb4.8 Bb4.8 Eb4.8 Bb4.8 Eb4.8 Bb4.8 Eb4.8 |
+  (G4 Bb4).8 Eb4.8 Bb4.8 Eb4.8 Bb4.8 Eb4.8 Bb4.8 Eb4.8 |
+
+  // --- M9-M16: 律动前奏 (mp, portato) ---
+  \section ("A" "律动前奏 (M9-16)")
+  D4{st ten}.4{dy mp} D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 |
+  D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 |
+  Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 |
+  Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 |
+  D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 |
+  D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 D4{st ten}.4 |
+  Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 Eb4{st ten}.4 |
+  Eb4{st ten}.4 Eb4{st ten}.4 A4.16 Bb4.16 A4.16 F#4.16 Eb4.16 D4.16 C4.16 A3.16 |
+
+  // --- M17-M24: 第一主题 (低音区 -> 高八度变奏) ---
+  \section ("B" "第一主题 (M17-24)")
+  D4.8{d} G4.16 G4{t}.8 F#4.8 F#4{t}.8 Eb4.8 D4.16{tu 3} Eb4.16{tu 3} D4.16{tu 3} C4.8 |
+  r.8{d} G4.16 G4{t}.8 F#4.8 F#4{t}.8 Eb4.16{tu 3} F#4.16{tu 3} Eb4.16{tu 3} D4.8 Bb4.8 |
+  D4.8{d} G4.16 G4{t}.8 F#4.8 F#4{t}.8 Eb4.8 D4.16{tu 3} Eb4.16{tu 3} D4.16{tu 3} C4.8 |
+  r.8 D4.8 D4.8 Eb4.8 F#4.8 G4.8 A4.8 Bb4.8 |
+  D5.8{d} G5.16 G5{t}.8 F#5.8 F#5{t}.8 Eb5.8 D5.16{tu 3} Eb5.16{tu 3} D5.16{tu 3} C5.8 |
+  r.8 G5.8 G5.8 F#5.8 r.8 Eb5.16{tu 3} F#5.16{tu 3} Eb5.16{tu 3} D5.8 Bb5.8 |
+  D5.8{d} G5.16 G5{t}.8 F#5.8 F#5{t}.8 Eb5.16{tu 3} F#5.16{tu 3} Eb5.16{tu 3} D5.8 C5.8 |
+  r.8 F#5.8 F#5.8 G5.8 A5.8 G5.8 C6.8 D6.8 |
+
+  // --- M25-M32: 抒情副题 I · espr. ---
+  \section ("C" "抒情副题 I · espr. (M25-32)")
+  A4.2{d txt "espr."} A4{t}.8 Bb4.8 |
+  A4.2 A4{t}.8{beam split} r.8 G4.8 A4.8 |
+  Bb4.8 C5.16{tu 3} Bb4.16{tu 3} A4.16{tu 3} Bb4.2 r.8 A4.16 Bb4.16 |
+  A4.2 G4.4{d} r.8 |
+  A4.4 A4{t}.4{tu 3} G4.8{tu 3} A4.2 |
+  A4{t}.2 A4{t}.8{beam split} r.8 G4.8 A4.8 |
+  Bb4.8 C5.16{tu 3} Bb4.16{tu 3} A4.16{tu 3} Bb4.2 r.8 A4.16 Bb4.16 |
+  C#5.2 Bb4.8{d} C#5.32 Bb4.32 C#5.4 |
+
+  // --- M33-M40: 第一主题再现与音阶跑动 ---
+  \section ("D" "第一主题再现与跑动 (M33-40)")
+  D4.8{d} G4.16 G4{t}.8 F#4.8 F#4{t}.8 Eb4.8 D4.16{tu 3} Eb4.16{tu 3} D4.16{tu 3} C4.8 |
+  r.8 G4.8 G4.8 F#4.8 r.8 Eb4.16{tu 3} F#4.16{tu 3} Eb4.16{tu 3} D4.8 Bb4.8 |
+  D4.8{d} G4.16 G4{t}.8 F#4.8 F#4{t}.8 Eb4.8 D4.16{tu 3} Eb4.16{tu 3} D4.16{tu 3} C4.8 |
+  r.8 D4.8 D4.8 Eb4.8 F#4.8 G4.8 A4.8 Bb4.8 |
+  D5.8{d} G5.16 G5{t}.8 F#5.8 F#5{t}.8 Eb5.8 D5.16{tu 3} Eb5.16{tu 3} D5.16{tu 3} C5.8 |
+  r.8 G5.8 G5.8 F#5.16{tu 3} G5.16{tu 3} F#5.16{tu 3} r.8 Eb5.16{tu 3} F#5.16{tu 3} Eb5.16{tu 3} D5.8 Bb5.8 |
+  D5.8{d} G5.16 G5{t}.8 F#5.8 F#5{t}.8 Eb5.16{tu 3} F#5.16{tu 3} Eb5.16{tu 3} D5.8 Bb5.8 |
+  C5.8 D5.8 Eb5.16 F#5.16 G5.16 A5.16 Bb5.16 A5.16 G5.16 A5.16 Bb5.16 C#6.16 D6.16 F#6.16 |
+
+  // --- M41-M48: 抒情副题 II · espr. ---
+  \section ("E" "抒情副题 II · espr. (M41-48)")
+  A4.1{txt "espr."} |
+  D4.2 A4.4{dd} C5.16 |
+  Bb4.16{tu 3} C5.16{tu 3} Bb4.16{tu 3} Bb4{t}.8 Bb4{t}.2 r.8 A4.8 |
+  G4.2 Bb4.4{d} r.8 |
+  A4{umordent}.2{d} A4{t}.8 G4.16{tu 3} A4.16{tu 3} G4.16{tu 3} |
+  F#4.4{d} r.8 A4.4 Bb4.4 |
+  C5.8{tu (5 4)} D5.16{tu (5 4)} Bb4.16{tu (5 4)} C5.16{tu (5 4)} C5{t}.2 C5{t}.8 Bb4.16 A4.16 |
+  G4.2 G4.4 Bb4.4 |
+
+  // --- M49-M56: 抒情高潮 · molto espr. (mf -> f) ---
+  \section ("F" "抒情高潮 · molto espr. (M49-56)")
+  D5{lmordent}.2{dy mf txt "molto espr."} G4.2 |
+  G4{t}.2 D5.4 E5.4 |
+  F5.16{tu (5 4)} G5.16{tu (5 4)} E5.16{tu (5 4)} F5.8{tu (5 4)} F5{t}.4 D4.4 E4.4 |
+  F4.4{d} A3.8 E4.4 F4.4 |
+  (Bb4 D5).2{dy f} G4.2 |
+  G4{t}.2 (G4 G5).4 (A4 A5).4 |
+  (Bb4 Bb5).16{tu (5 4)} C6.16{tu (5 4)} A5.16{tu (5 4)} Bb5.8{tu (5 4)} Bb5{t}.2 r.4 |
+  (A4 C#5 A5).4 A5{tr (82 32)}.4 Bb4.16 C#5.16 D5.16 E5.16 F5.16 G5.16 A5.16 Bb5.16 |
+
+  // --- M57-M64: 神秘钟声 · misterioso (fp -> mp) ---
+  \section ("G" "神秘钟声 · misterioso (M57-64)")
+  (D5{ten} D6{ten}).2{dy fp txt "misterioso"} D4{ten}.2 |
+  D5{ten}.2 D4{ten}.2 |
+  (Db5{ten} Db6{ten}).2 Db4{ten}.2 |
+  Db5{ten}.2 Db4{ten}.2 |
+  (D5{ten} D6{ten}).2{dy mp} D4{ten}.2 |
+  D5{ten}.2 D4{ten}.2 |
+  (F4{ten} Ab4{ten} Db5{ten} F5{ten}).2 Db4{ten}.2 |
+  (F4{ten} Ab4{ten} Db5{ten}).2 Db4{ten}.2 |
+
+  // --- M65-M72: 展开变奏段 (mp) ---
+  \section ("H" "展开变奏与三连音 (M65-72)")
+  D4.4{dy mp} G4.8 F#4.8 F#4{t}.8 Eb4.8 D4.8 C4.8 |
+  r.4{tu 3} D4.4{tu 3} Eb4.4{tu 3} F#4.4{tu 3} G4.4{tu 3} A4.4{tu 3} |
+  Bb4.16 C5.16 A4.16 G4.16 A4.4 D4.8 G4.8 F#4.8 Eb4.8 |
+  r.4{tu 3} A4.4{tu 3} Bb4.4{tu 3} C5.8{gr ob} D5.4{tu 3} Bb4.4{tu 3} C5.4{tu 3} |
+  A4.4 r.8 D5.8 D5{t}.4 A4.4 |
+  r.8 Bb4.8 Bb4{t}.4 A4.4 Bb4.4 |
+  C5.16 D5.16 Bb4.16 C5.16 r.8 Bb4.16 C5.16 A4.16 Bb4.16 r.8 A4.16 Bb4.16 G4.16 A4.16 |
+  r.8 G4.16 A4.16 F#4.16 G4.16 Eb4.8 F#4.8 D4.8 Eb4.8 F#4.8 |
+
+  // --- M73-M80: 降B小调暗涌与脉冲 (mp -> mf) ---
+  \section ("I" "降B小调暗涌与脉冲 (M73-80)")
+  F4.32{dy mp} Gb4.32 F4.32 Eb4.32 F4.8 F4{t}.2{d} |
+  F4{t}.1 |
+  A4.16 Bb4.16 C5.16 Db5.16 E5.4 C5.16 Db5.16 E5.16 F5.16 E5.8 F5.16 Gb5.16 |
+  A5.16 Bb5.16 C6.16 Db6.16 E6.16 F6.16 E6.16 Db6.16 C6.16 Bb5.16 A5.16 Gb5.16 F5.16 Eb5.16 Db5.16 C5.16 |
+  (Bb4{st} Bb5{st}).8{dy mf} (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).8 (Bb4{st t} Bb5{st t}).16 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).16 |
+  (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).8 (Bb4{st t} Bb5{st t}).16 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).8 (Bb4{st} Bb5{st}).16 (Bb4{st} Bb5{st}).16 |
+  F5.16 Gb5.16 A5.16 Bb5.16 A5.16 Gb5.16 F5.16 Eb5.16 Db5.16 C5.16 Bb4.16 A4.16 Gb4.16 F4.16 Eb4.16 Db4.16 |
+  r.4 Bb3.16{cre} C4.16{cre} Db4.16{cre} Eb4.16{cre} F4.16{cre} Gb4.16{cre} A4.16{cre} Bb4.16{cre} C5.16{cre} Db5.16{cre} Eb5.16{cre} F5.16{cre} |
+
+  // --- M81-M88: 强奏八度主题 (f) ---
+  \section ("J" "强奏八度主题 (M81-88)")
+  r.4{dy f} (Bb4 Bb5).8{d} (A4 A5).16 (A4{t} A5{t}).8 (Gb4 Gb5).8 (F4 F5).8 (Eb4 Eb5).8 |
+  (F4 F5).2{d} r.4 |
+  r.4 (A4 A5).8{d} (Gb4 Gb5).16 (Gb4{t} Gb5{t}).8 (F4 F5).8 (Eb4 Eb5).8 (Db4 Db5).8 |
+  (C4 C5).2{d} r.4 |
+  r.4 (Bb4 Bb5).8{d} (A4 A5).16 (A4{t} A5{t}).8 (Gb4 Gb5).8 (F4 F5).8 (Eb4 Eb5).8 |
+  (F4 F5).2{d} r.4 |
+  r.4 (Db5 Db6).8{d} (C5 C6).16 (C5{t} C6{t}).8 (A4 A5).8 (G#4 G#5).8 (F#4 F#5).8 |
+  (G#4 G#5).2{cre} (A4 A5).2{cre} |
+
+  // --- M89-M96: 切分推进与转调 (mp, D minor -> C# minor) ---
+  \section ("K" "切分推进与转调 (M89-96)")
+  D4.8{d dy mp} A4.16 A4{t}.8 G#4.8 G#4{t}.8 F4.8 E4.8 C#4.8 |
+  D4.8{d} A4.16 A4{t}.8 G#4.8 G#4{t}.8 F4.8 E4.8 C#5.8 |
+  D5.8{d} A5.16 A5{t}.8 G#5.8 G#5{t}.8 F5.8 E5.8 C#5.8 |
+  D5.8{d} A5.16 A5{t}.8 G#5.8 G#5{t}.16 F5.8{d} E5.8 C#6.8 |
+  D5.8{d} A5.16 A5{t}.8 G#5.8 G#5{t}.8 F5.8 E5.8 C#5.8 |
+  D5.8{d} A5.16 A5{t}.8 G#5.8 G#5{t}.16 F5.8{d} E5.8 C#6.8 |
+  C#5.8{d} G#5.16 G#5{t}.8 E#5.8 E#5{t}.8 D5.8 C#5.8 A5.8 |
+  C#5.8{d} G#5.16 G#5{t}.8 E#5.8 E#5{t}.8 D5.8 C#5.8 A5.8 |
+
+  // --- M97-M104: 升F小调柔板 · molto espr. (p) ---
+  \section ("L" "升F小调柔板 · molto espr. (M97-104)")
+  A4.1{dy p txt "molto espr."} |
+  C#4.2 A4.2 |
+  G#4.8{d} F#4.16 G#4.2{d} |
+  C#4.2{d} C#4{t}.8 B3.16 C#4.16 |
+  D4.8{d} E4.16 E4{t}.8 F#4.8 G#4.8{d} A4.16 A4{t}.8 B4.8 |
+  C#5.16 D5.16 C#5.16 B4.16 C#5.4 C#5{t}.8{d} B4.16 B4{t}.8 A4.8 |
+  G#4.16{tu 3} A4.16{tu 3} G#4.16{tu 3} G#4{t}.8 G#4{t}.2 F#4.8 G#4.16 F#4.16 |
+  E#4.2 r.8 F#5.16{cre} G5.16{cre} A5.16{cre} Bb5.16{cre} C6.16{cre} C#6.16{cre} |
+
+  // --- M105-M112: 辉煌再现 · molto espr. (mf -> f) ---
+  \section ("M" "辉煌再现 · molto espr. (M105-112)")
+  (D5{ten} D6{ten}).2{dy mf txt "molto espr."} (G4 G5).2 |
+  (G4{t} G5{t}).2 (D5 D6).4 (E5 E6).4 |
+  (F5 F6).8{d} (G5 G6).16 (G5{t} G6{t}).8 (A5 A6).8 (G5 G6).8{d} (F5 F6).16 (F5{t} F6{t}).8 (E5 E6).8 |
+  (F5 F6).16 E6.16 D6.8 D6{t}.8 A4.8 E5.4 F5.4 |
+  (G5{ten} G6{ten}).2 A4.4 Bb4.4 |
+  C5.4{cre} D5.4{cre} (G4 G5).4{cre} (A4 A5).4{cre} |
+  (Bb4 Bb5).1{dy f} |
+  (A4 A5).8{d} (G4 G5).16 (A4 A5).4 A4.16 Bb4.16 C#5.16 D5.16 Eb5.16 F#5.16 G5.16 A5.16 |
+
+  // --- M113-M120: 疾驰三连音华彩与张力和弦 (mf, 8va, cresc.) ---
+  \section ("N" "疾驰三连音华彩 (M113-120)")
+  (D5{st ten} D6{st ten}).4 r.4 D6.8{dy mf tu 3} Eb6.8{tu 3} D6.8{tu 3} C6.8{tu 3} D6.8{tu 3} C6.8{tu 3} |
+  Bb5.8{tu 3} C6.8{tu 3} Bb5.8{tu 3} A5.8{tu 3} Bb5.8{tu 3} A5.8{tu 3} F#5.8{tu 3} A5.8{tu 3} F#5.8{tu 3} Eb5.8{tu 3} F#5.8{tu 3} Eb5.8{tu 3} |
+  D5.8{tu 3} Eb5.8{tu 3} D5.8{tu 3} C5.8{tu 3} D5.8{tu 3} C5.8{tu 3} Bb4.8{tu 3} C5.8{tu 3} Bb4.8{tu 3} A4.8{tu 3} Bb4.8{tu 3} A4.8{tu 3} |
+  G4.8{tu 3} A4.8{tu 3} Bb4.8{tu 3} A4.8{tu 3} Bb4.8{tu 3} C5.8{tu 3} C5.8{tu 3} Eb5.8{tu 3} F#5.8{tu 3} Eb5.8{tu 3} F#5.8{tu 3} A5.8{tu 3} |
+  A4.8{tu 3} Bb4.8{tu 3} A4.8{tu 3} D5.8{tu 3} Eb5.8{tu 3} D5.8{tu 3} Eb5.8{tu 3} F#5.8{tu 3} A5.8{tu 3} Bb5.8{tu 3} C6.8{tu 3} D6.8{tu 3} |
+  Eb6.8{ot 8va tu 3} F#6.8{ot 8va tu 3} A6.8{ot 8va tu 3} Bb6.8{ot 8va tu 3} A6.8{ot 8va tu 3} F#6.8{ot 8va tu 3} Eb6.8{tu 3} D6.8{tu 3} C6.8{tu 3} Bb5.8{tu 3} A5.8{tu 3} G5.8{tu 3} |
+  (Eb4{ten} G4{ten} C#5{ten} Eb5{ten}).2{cre} (F#4{ten} A4{ten} D5{ten} F#5{ten}).2{cre} |
+  (G4{ten} Bb4{ten} D5{ten} G5{ten}).2{cre} (A4{ten} D5{ten} F#5{ten} A5{ten}).2{cre} |
+
+  // --- M121-M132: 终曲强奏 · marcatissimo (ff) ---
+  \section ("O" "终曲强奏 (M121-132)")
+  D4{st ten}.4{dy ff txt "marcatissimo"} r.4 D4{st ten}.4 r.4 |
+  D4{st}.8{d} A4{st}.16 A4{t}.8 G4{st}.8 G4{t}.16 F#4{st}.8{d} Eb4{st}.8 D4{st}.8 |
+  D4{st ten}.4 r.4 D4{st ten}.4 r.4 |
+  (D4{st ten} D5{st ten}).4 r.4 (D4{st ten} D5{st ten}).4 r.4 |
+  D4{st}.8 D4{st}.16 Eb4{st}.16 D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 |
+  D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 D4{st}.8 D5{st}.8 D5{st}.16 Eb5{st}.16 |
+  D5{st}.8 D5{st}.8 D5{st}.8 D5{st}.8 D5{st}.8 D5{st}.8 D5{st}.8 D5{st}.8 |
+  (D4{st} D5{st}).8{d} (Eb4{st} Eb5{st}).16 (Eb4{t} Eb5{t}).8 (F#4{st} F#5{st}).8 (F#4{t} F#5{t}).16 (G4{st} G5{st}).8{d} (A4{st} A5{st}).8 (Bb4{st} Bb5{st}).8 |
+  A5.16 G5.16 F#5.16 G5.16 F#5.16 Eb5.16 D5.16 C5.16 D5.16 C5.16 Bb4.16 C5.16 Bb4.16 A4.16 G4.16 F#4.16 |
+  D4{st}.8 Eb4{st}.8 C4{st}.8 D4{st}.8 Bb3{st}.8 C4{st}.8 A3.16 Bb3.16 G3.16 A3.16 |
+  \clef F4 F#3{st}.8 D3{st}.8 Eb3{st}.8 F#3{st}.8 A3{st}.8{tu 3} Bb3{st}.8{tu 3} C#4{st}.8{tu 3} D4{st}.8{tu 3} Eb4{st}.8{tu 3} F#4{st}.8{tu 3} |
+  \clef G2 (A4{st} A5{st}).8{d dy ff} (Bb4{st} Bb5{st}).16 (Bb4{t} Bb5{t}).8 (G4{st} G5{st}).8 (G4{t} G5{t}).16 (A4{st} A5{st}).8{d} (F#4{st} F#5{st}).8 (D5{st} D6{st}).8 |
+
+  // --- M133-M136: 尾声 · Lento (2/4 -> C, pp, fermata) ---
+  \ts (2 4) \beaming (8 4) \beaming (16 4 4) \section ("Coda" "尾声 · Lento (M133-136)")
+  r.2 |
+  \ts common \beaming (8 4 4) \beaming (16 4 4 4 4)
+  r.1 |
+  \tempo (64 "Lento")
+  r.2 F#4.8{d dy pp} G4.16 G4{t}.8 F#4.8 |
+  Eb4.4 D4.2{d fermata medium} |
+
+  // =========================================================================
+  // 右手第二声部 Right Hand Voice 2 (仅 M48 内声部 Eb4-F4 有效，其余留空)
+  // =========================================================================
+  \voice
+  // M1-M47 (47 empty bars)
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | |
+  // M48 (与上方持续二分音符 G4 构成双声部)
+  Eb4.4{dy mp} F4.4 |
+  // M49-M136 (88 empty bars)
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | |
+
+  // =========================================================================
+  // 左手 Left Hand (Staff 2 · Bass Clef · G minor · M1-136)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef F4
+  \ks Gminor
+  \ts common
+  \beaming (8 4 4)
+  \beaming (16 4 4 4 4)
+
+  \voice
+  // --- M1-M8: 引子 ---
+  (D2{st} D3{st}).4{dy fp} D3{st}.4 D3{st}.4 D3{st}.4 |
+  D2{st}.8 A2{st}.16 D3{st}.16 A2{st}.4 D3{st}.4 D3{st}.4 |
+  C2{st}.8 G2{st}.16 C3{st}.16 G2{st}.4 C3{st}.4 C3{st}.4 |
+  C2{st}.8 G2{st}.16 C3{st}.16 G2{st}.4 C3{st}.4 C2{st}.4 |
+  (D2{st} D3{st}).8 A2{st}.16 D3{st}.16 A2{st}.4 D3{st}.4 D3{st}.4 |
+  D2{st}.8 A2{st}.16 D3{st}.16 A2{st}.4 D3{st}.4 D3{st}.4 |
+  Eb2{st}.8 Bb2{st}.16 Eb3{st}.16 Bb2{st}.4 Eb3{st}.4 Eb3{st}.4 |
+  Eb2{st}.8 Bb2{st}.16 Eb3{st}.16 Bb2{st}.4 Eb3{st}.4 Eb2{st}.4 |
+
+  // --- M9-M16: 律动前奏 (第4拍带波音) ---
+  (D2{st} A2{st}).8{dy mp} D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st umordent}.8 A2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st umordent}.8 A2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st umordent}.8 G2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st umordent}.8 G2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st umordent}.8 A2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st umordent}.8 A2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st umordent}.8 G2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st umordent}.8 G2{st}.8 |
+
+  // --- M17-M24: 第一主题 ---
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.16 G2{st}.16 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+
+  // --- M25-M32: 抒情副题 I ---
+  (D2{st} A2{st}).8 (D2{st} A2{st}).16 D3{st}.16 (D2{st} A2{st}).8 (D2{st} A2{st}).8 r.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 |
+  (D2{st} A2{st}).8 (D2{st} A2{st}).16 D3{st}.16 (D2{st} A2{st}).8 (D2{st} A2{st}).8 r.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 |
+  (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).16 Eb3{st}.16 (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).8 r.8 (Eb2{st} Bb2{st}).8 Eb3{st}.8 (Eb2{st} Bb2{st}).8 |
+  (C2{st} G2{st}).8 (C2{st} G2{st}).16 C3{st}.16 (C2{st} G2{st}).8 (C2{st} G2{st}).8 r.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 |
+  (D2{st} A2{st}).8 (D2{st} A2{st}).16 D3{st}.16 (D2{st} A2{st}).8 (D2{st} A2{st}).8 r.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 |
+  (D2{st} A2{st}).8 (D2{st} A2{st}).16 D3{st}.16 (D2{st} A2{st}).8 (D2{st} A2{st}).8 r.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 |
+  (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).16 Eb3{st}.16 (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).8 r.8 (Eb2{st} Bb2{st}).8 Eb3{st}.8 (Eb2{st} Bb2{st}).8 |
+  (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).16 Eb3{st}.16 (Eb2{st} Bb2{st}).8 (Eb2{st} Bb2{st}).8 r.8 (Eb2{st} Bb2{st}).8 Eb3{st}.8 (Eb2{st} Bb2{st}).8 |
+
+  // --- M33-M40: 第一主题再现 ---
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+
+  // --- M41-M48: 抒情副题 II (带踏板) ---
+  D2{st}.8{spd} A2{st}.8 D3{st}.8 A2{st}.8{spu} D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  D2{st}.8{spd} A2{st}.8 D3{st}.8 A2{st}.8{spu} D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  C2{st}.8{spd} G2{st}.8 C3{st}.8 G2{st}.8{spu} C2{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  C2{st}.8{spd} G2{st}.8 C3{st}.8 G2{st}.8{spu} C2{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  D2{st}.8{spd} A2{st}.8 D3{st}.8{spu} A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  D2{st}.8{spd} A2{st}.8 D3{st}.8{spu} A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  C2{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 C2{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+  C2{st}.8{spd} G2{st}.8 C3{st}.8{spu} G2{st}.8 C2{st}.8 G2{st}.8 C3{st}.8 G2{st}.8 |
+
+  // --- M49-M56: 抒情高潮 (mf -> f) ---
+  G2{st}.8{dy mf spd} D3{st}.16 G3{st}.16 D3{st}.8 G3{st}.8{spu} G2{st}.8 D3{st}.8 G3{st}.8 D3{st}.8 |
+  G2{st}.8{spd} D3{st}.16 G3{st}.16 D3{st}.8 G3{st}.8{spu} G2{st}.8 D3{st}.8 G3{st}.8 D3{st}.8 |
+  D2{st}.8{spd} A2{st}.16 D3{st}.16 A2{st}.8 D3{st}.8{spu} D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  D2{st}.8{spd} A2{st}.16 D3{st}.16 A2{st}.8 D3{st}.8{spu} D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  G2{st}.8{dy f spd} D3{st}.16 G3{st}.16 D3{st}.8 G3{st}.8{spu} G2{st}.8 D3{st}.8 G3{st}.8 D3{st}.8 |
+  G2{st}.8{spd} D3{st}.16 G3{st}.16 D3{st}.8 G3{st}.8{spu} G2{st}.8 D3{st}.8 F2{st}.8 D3{st}.8 |
+  Eb2{st}.8{spd} Bb2{st}.16 Eb3{st}.16 Bb2{st}.8 Eb3{st}.8{spu} Eb2{st}.8 Bb2{st}.8 Eb3{st}.8 Bb2{st}.8 |
+  A2{st}.8{spd} E3{st}.16 A3{st}.16 E3{st}.8 A3{st}.8{spu} A2{st}.8 E3{st}.8 A3{st}.8 E3{st}.8 |
+
+  // --- M57-M64: 神秘钟声 (fp -> mp) ---
+  (D2{st} D3{st}).4{dy fp spd} D3{st}.4 D3{st}.4{spu} D3{st}.4 |
+  (D2{st} D3{st}).4{spd} D3{st}.4 D3{st}.4{spu} D3{st}.4 |
+  (Db2{st} Db3{st}).4{spd} Db3{st}.4 Db3{st}.4{spu} Db3{st}.4 |
+  (Db2{st} Db3{st}).4{spd} Db3{st}.4 Db3{st}.4{spu} Db3{st}.4 |
+  (D2{st} A2{st}).8{dy mp} D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  (F2{st} Db3{st}).8 F3{st}.16 Db3{st}.16 F3{st}.8 Db3{st}.8 F2{st}.8 Db3{st}.8 F3{st}.8 Db3{st}.8 |
+  (F2{st} Db3{st}).8 F3{st}.16 Db3{st}.16 F3{st}.8 Db3{st}.8 F2{st}.8 Db3{st}.8 F3{st}.8 Db3{st}.8 |
+
+  // --- M65-M72: 展开变奏段 ---
+  (D2{st} A2{st}).8{dy mp} D3{st}.8{beam split} r.8 (D2{st} A2{st}).8 r.4 (D2{st} A2{st}).8 r.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 (D2{st} A2{st}).8 r.4 (D2{st} A2{st}).8 r.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 (C2{st} G2{st}).8 r.4 (C2{st} G2{st}).8 r.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 (C2{st} G2{st}).8 r.4 (C2{st} G2{st}).8 r.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (D2{st} A2{st}).8 D3{st}.8{beam split} r.8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 (D2{st} A2{st}).8 D3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+  (C2{st} G2{st}).8 C3{st}.8{beam split} r.8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 (C2{st} G2{st}).8 C3{st}.8 |
+
+  // --- M73-M80: 降B小调暗涌(双声部)与脉冲 ---
+  Bb2{st}.8{dy mp} C3{st}.8 Db3{st}.8 Eb3{st}.8 C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 |
+  C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 |
+  C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 |
+  C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 C3{st}.8 Db3{st}.8 Eb3{st}.8 F3{st}.8 |
+  (F2{st ten} F3{st ten}).8{dy mf beam split} r.8 r.8 (Bb2{st ten} Bb3{st ten}).8 r.4 (A2{st ten} A3{st ten}).8 r.8 |
+  r.8 (Gb2{st ten} Gb3{st ten}).8 r.4 (F2{st ten} F3{st ten}).8 r.8 r.4 |
+  (F2{st} C3{st}).8 F3{st}.8{beam split} r.8 (F2{st} C3{st}).8 r.4 (F2{st} C3{st}).8 r.8 |
+  (F2{st} C3{st}).8 F3{st}.8{beam split} r.8 (F2{st} C3{st}).8 r.4 (F2{st} C3{st}).8 r.8 |
+
+  // --- M81-M88: 强奏八度主题 (f) ---
+  (Bb1{st} F2{st} Bb2{st}).4{dy f} r.8 (Bb2{st} F3{st}).16 Bb3{st}.16 (Bb2{st} F3{st}).8{d} (Bb2{st} F3{st} Bb3{st}).16 (Bb2{t} F3{t} Bb3{t}).8 (Bb2{st} F3{st} Bb3{st}).8 |
+  (Bb2{st} F3{st}).8 F3{st}.16 Bb3{st}.16 F3{st}.8 Bb3{st}.8 Bb2{st}.8 F3{st}.8 Bb3{st}.8 F3{st}.8 |
+  (A1{st} A2{st}).4 r.8 (A2{st} F3{st}).16 A3{st}.16 (A2{st} F3{st}).8{d} (A2{st} F3{st} A3{st}).16 (A2{t} F3{t} A3{t}).8 (A2{st} F3{st} A3{st}).8 |
+  (A2{st} F3{st}).8 F3{st}.16 A3{st}.16 F3{st}.8 A3{st}.8 A2{st}.8 F3{st}.8 A3{st}.8 F3{st}.8 |
+  (Bb1{st} F2{st} Bb2{st}).4 r.8 (Bb2{st} F3{st}).16 Bb3{st}.16 (Bb2{st} F3{st}).8{d} (Bb2{st} F3{st} Bb3{st}).16 (Bb2{t} F3{t} Bb3{t}).8 (Bb2{st} F3{st} Bb3{st}).8 |
+  (Bb2{st} F3{st}).8 F3{st}.16 Bb3{st}.16 F3{st}.8 Bb3{st}.8 Bb2{st}.8 F3{st}.8 Bb3{st}.8 F3{st}.8 |
+  (A1{st} A2{st}).8 A1{st}.16 A2{st}.16 A1{st}.8 A2{st}.8 A1{st}.8 A2{st}.8 A1{st}.8 A2{st}.8 |
+  (A1{st} A2{st}).8{spd} A1{st}.16 A2{st}.16 A1{st}.8{spu} A2{st}.8 A1{st}.8{spd} A2{st}.8 A1{st}.8 A2{st}.8{spu} |
+
+  // --- M89-M96: 切分推进与转调 (mp, 3+3+2 重音) ---
+  (D2{st ac} A2{st ac}).8{dy mp} D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (D2{st ac} A2{st ac}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (D2{st ac} A2{st ac}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (D2{st ac} A2{st ac}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (D2{st ac} A2{st ac}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (D2{st ac} A2{st ac}).8 D3{st}.16 A2{st}.16 D3{st}.8 A2{st ac}.8 D3{st}.8 A2{st}.8 D3{st ac}.8 A2{st}.8 |
+  (C#2{st ac} G#2{st ac}).8 C#3{st}.16 G#2{st}.16 C#3{st}.8 G#2{st ac}.8 C#3{st}.8 G#2{st}.8 C#3{st ac}.8 G#2{st}.8 |
+  (C#2{st ac} G#2{st ac}).8 C#3{st}.16 G#2{st}.16 C#3{st}.8 G#2{st ac}.8 (C#2{st} C#3{st}).8 G#2{st}.8 (C#2{st ac} C#3{st ac}).8 G#2{st}.8 |
+
+  // --- M97-M104: 升F小调柔板 (p) ---
+  (F#2 C#3).1{dy p spd} |
+  C#3.2 A3.2{spu} |
+  (E3 G#3 C#4).1{spd} |
+  C#3.2{d} C#3{t}.8 r.8{spu} |
+  D2{st}.8{d spd} A2{st}.16 D3{st}.8{spu} A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  D2{st}.8{d spd} A2{st}.16 D3{st}.8{spu} A2{st}.8 D2{st}.8 A2{st}.8 D3{st}.8 A2{st}.8 |
+  C#2{st}.8{d spd} G#2{st}.16 C#3{st}.8{spu} G#2{st}.8 C#2{st}.8 G#2{st}.8 C#3{st}.8 G#2{st}.8 |
+  C#2{st}.8{spd} (G#3{st} C#4{st}).8 (G#3{st} C#4{st}).8 (G#3{st} C#4{st}).8{spu} D3{st}.8{spd} (F#3{st} C4{st}).8 (F#3{st} C4{st}).8{spu} (F#3{st} C4{st}).8 |
+
+  // --- M105-M112: 辉煌再现 (mf -> f) ---
+  G2{st}.8{dy mf spd} D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8{spu} (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 |
+  (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 |
+  D3{st}.8{spd} A3{st}.8 (D4{st} F4{st}).8 A3{st}.8{spu} (D4{st} F4{st}).8 A3{st}.8 (D4{st} F4{st}).8 A3{st}.8 |
+  (D4{st} F4{st}).8{spd} A3{st}.8 (D4{st} F4{st}).8 A3{st}.8{spu} (D4{st} F4{st}).8 A3{st}.8 (D4{st} F4{st}).8 A3{st}.8 |
+  G2{st}.8{spd} D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8{spu} (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 |
+  (G3{st} Bb3{st}).8 D3{st}.8 (G3{st} Bb3{st}).8 D3{st}.8 G2{st}.8 (D3{st} G3{st}).8 F2{st}.8 (D3{st} F3{st}).8 |
+  Eb2{st}.8{dy f spd} Bb2{st}.16 Eb3{st}.16 (G3{st} Bb3{st}).8 Bb2{st}.8{spu} (G3{st} Bb3{st}).8 Bb2{st}.8 (G3{st} Bb3{st}).8 Bb2{st}.8 |
+  D2{st}.8{spd} A2{st}.16 D3{st}.16 (F#3{st} C4{st}).8 D3{st}.8{spu} (F#3{st} C4{st}).8 D3{st}.8 (F#3{st} C4{st}).8 D3{st}.8 |
+
+  // --- M113-M120: 疾驰三连音华彩与张力和弦 ---
+  (D3{st ten} D4{st ten}).4 r.4 (D2 D3).2{dy mf spd} |
+  D4.2 D3.2 |
+  D2.2 D3.2 |
+  D4.2 D3.2 |
+  D2.2 D3.2 |
+  D4.2 D3.2{spu} |
+  (D2{st} D3{st}).8{spd} D2{st}.16 D3{st}.16 D2{st}.8{spu} D3{st}.8 D2{st}.8{spd} D3{st}.8 D2{st}.8 D3{st}.8{spu} |
+  (D2{st} D3{st}).8{spd} D2{st}.16 D3{st}.16 D2{st}.8{spu} D3{st}.8 D2{st}.8{spd} D3{st}.8 D2{st}.8 D3{st}.8{spu} |
+
+  // --- M121-M132: 终曲强奏 (ff) ---
+  (D2{st ten} D3{st ten}).4{dy ff} r.4 (D2{st ten} D3{st ten}).4 r.4 |
+  (D2{st} D3{st}).8{d} (A2{st} A3{st}).16 (A2{t} A3{t}).8 (G2{st} G3{st}).8 (G2{t} G3{t}).16 (F#2{st} F#3{st}).8{d} (Eb2{st} Eb3{st}).8 (D2{st} D3{st}).8 |
+  (D2{st ten} D3{st ten}).4 r.4 (D2{st ten} D3{st ten}).4 r.4 |
+  D2{st}.8{d} A2{st}.16 A2{t}.8 G2{st}.8 G2{t}.16 F#2{st}.8{d} Eb2{st}.8 D2{st}.8 |
+  (D2{st ten} D3{st ten}).4 r.4 (D2{st ten} D3{st ten}).4 r.4 |
+  D3{st}.8{d} A3{st}.16 A3{t}.8 G3{st}.8 G3{t}.16 F#3{st}.8{d} Eb3{st}.8 D3{st}.8 |
+  (D2{st ten} D3{st ten}).4 r.4 (D2{st ten} D3{st ten}).4 r.4 |
+  (D2{st} D3{st}).8{d} (Eb2{st} Eb3{st}).16 (Eb2{t} Eb3{t}).8 (F#2{st} F#3{st}).8 (F#2{t} F#3{t}).16 (G2{st} G3{st}).8{d} (A2{st} A3{st}).8 (Bb2{st} Bb3{st}).8 |
+  A4.16 G4.16 F#4.16 G4.16 F#4.16 Eb4.16 D4.16 C4.16 D4.16 C4.16 Bb3.16 C4.16 Bb3.16 A3.16 G3.16 F#3.16 |
+  D3{st}.8 Eb3{st}.8 C3{st}.8 D3{st}.8 Bb2{st}.8 C3{st}.8 A2.16 Bb2.16 G2.16 A2.16 |
+  F#2{st}.8 D2{st}.8 Eb2{st}.8 F#2{st}.8 A2{st}.8{tu 3} Bb2{st}.8{tu 3} C#3{st}.8{tu 3} D3{st}.8{tu 3} Eb3{st}.8{tu 3} F#3{st}.8{tu 3} |
+  (A2{st} A3{st}).8{d dy ff} (Bb2{st} Bb3{st}).16 (Bb2{t} Bb3{t}).8 (G2{st} G3{st}).8 (G2{t} G3{t}).16 (A2{st} A3{st}).8{d} (F#2{st} F#3{st}).8 (D3{st} D4{st}).8 |
+
+  // --- M133-M136: 尾声 ---
+  \ts (2 4) \beaming (8 4) \beaming (16 4 4)
+  r.4 r.8 D4{st}.16 D3{st}.16 |
+  \ts common \beaming (8 4 4) \beaming (16 4 4 4 4)
+  (D1{ten} D2{ten}).1{spd} |
+  (D1{t} D2{t}).1 |
+  (D1{t} D2{t}).1{spe} |
+
+  // =========================================================================
+  // 左手第二声部 Left Hand Voice 2 (仅 M73-M76 低音切分八度有效，其余留空)
+  // =========================================================================
+  \voice
+  // M1-M72 (72 empty bars)
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | |
+  // M73-M76 (降B小调低音切分五度脉冲)
+  (Bb1{st} F2{st}).8{dy mp beam split} r.8 r.8 (Bb1{st} F2{st}).8 r.4 (Bb1{st} F2{st}).8 r.8 |
+  r.8 (Bb1{st} F2{st}).8 r.4 (Bb1{st} F2{st}).8{beam split} r.8 (Bb1{st} F2{st}).8 r.8 |
+  (Bb1{st} F2{st}).8{beam split} r.8 r.8 (Bb1{st} F2{st g}).8 r.4 (Bb1{st} F2{st g}).8 r.8 |
+  r.8 (Bb1{st} F2{st}).8 r.4 (Bb1{st} F2{st}).8{beam split} r.8 (Bb1{st} F2{st g}).8 r.8 |
+  // M77-M136 (60 empty bars)
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | | | | | |
+  | | | | | | | | | | | |

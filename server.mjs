@@ -122,5 +122,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[piano-board] Serving ${DIST_DIR} at http://${HOST}:${PORT}`);
+  console.log(`[resona] Serving ${DIST_DIR} at http://${HOST}:${PORT}`);
 });

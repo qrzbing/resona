@@ -147,8 +147,8 @@ export function ShareSheet({ score, onClose }: ShareSheetProps) {
     if (!encoded || !canNativeShare) return;
     try {
       await navigator.share({
-        title: `${score.title} · PianoBoard`,
-        text: `PianoBoard 钢琴曲谱：${score.title}`,
+        title: `${score.title} · Resona`,
+        text: `Resona 钢琴曲谱：${score.title}`,
         url: encoded.url,
       });
     } catch (err) {

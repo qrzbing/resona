@@ -1,0 +1,331 @@
+\title "花与剑的轮舞 (Rondeau des fleurs et des rapieres · 完整版 M1-90)"
+\subtitle "原神 枫丹战斗 BGM I · 2nd Version"
+\artist "苑迪萌 曲 / 梅特纳的萍卡美娜 改编"
+\tempo 92
+\track "Piano"
+  \instrument acousticgrandpiano
+
+  // =========================================================================
+  // 右手 Right Hand (Staff 1 · Treble Clef · M1-28 C#m / M29-80 F#m / M81-90 C#m)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef G2
+  \ks C#minor
+  \ts common
+
+  \voice
+  // --- M1-M4: 引子主题 (p, cresc. poco a poco) ---
+  \section ("A" "引子 · Moderato quasi allegretto (M1-8)")
+  E4.16{dy p txt "cresc. poco a poco"} G#4.16 C#5.8 C#5{t}.2 r.4 |
+  D#4.16 F#4.16 B4.8 B4{t}.2 r.4 |
+  E4.16 G#4.16 C#5.8 C#5{t}.2 r.4 |
+  F#4.16 B4.16 D#5.8 D#5{t}.4 (D#4 F#4).16{cre} (E4 G#4).16{cre} (D#4 F#4).16{cre} (E4 G#4).16{cre} (D#4 F#4).16{cre} (E4 G#4).16{cre} (D#4 F#4).16{cre} (E4 G#4).16{cre} |
+
+  // --- M5-M8: 推进与 capriccio 过渡 ---
+  (C#4 E4).16{dy mp} G#4.16 C#5.8 (E4 C#5{t}).2 r.4 |
+  D#4.16 F#4.16 C#5.8 C#5{t}.4 B4.2 |
+  (G#4 C#5).8{d txt "capriccio"} (E5 B5).16 (E5{t} B5{t}).8 (D#5 A#5).8 (D#5{t} A#5{t}).16 (B4 F#5).8{d cre} (F#4 C#5).8{cre} D#5.8{cre} |
+  (G#4 C#5 G#5).8{d dy mf au} (E5 B5).16 (E5{t} B5{t}).8{cre} (D#5 A#5).8{cre} (D#5{t} A#5{t}).16{cre} (B4 F#5).8{d cre} G#5{tr (81 32)}.4{dy f} |
+
+  // --- M9-M12: 主题呈示 I (mp espr.) ---
+  \section ("B" "第一主题 · espr. (M9-16)")
+  (G#4 G#5{ten}).2{dy mp txt "espr."} (G#4{t} G#5{t}).8 C#5.8 G#5.8{d} F#5.16 |
+  (G#4 G#5).2 (G#4{t} G#5{t}).8 C#5.8 G#5.8{d} C#6.16 |
+  (C#5 G#5).4{d} F#5.16 E5.16 (G#4 D#5).4{d} D#5.16 E5.16 |
+  D#5.16 C#5.16 G#4.8 G#4{t}.4 r.16 G#4.16{cre} C#5.16{cre} F#5.16{cre} r.16 G#4.16{cre} D#5.16{cre} G#5.16{cre} |
+
+  // --- M13-M16: 主题呈示 II (mf -> f 音阶飞泻) ---
+  (G#4 C#5 E5 G#5{ten}).2{dy mf au} (G#4{t} C#5{t} E5{t} G#5{t}).8 (C#5 C#6).8 (G#4 G#5).8{d} (F#4 F#5).16 |
+  (G#4 C#5 G#5).2 (G#4{t} C#5{t} G#5{t}).8 (D#5 D#6).8 (C#5 C#6).8{d} (B4 B5).16 |
+  (G#4 B4 D#5 G#5).4{d cre} F#5.16{cre} E5.16{cre} (F#4 F#5).4{cre} (D#4 D#5).8{d cre} (E4 E5).16{cre} |
+  (D#4 D#5).16{dy f} C#5.16 C#5.8 r.4 G#4.16 C#5.16 D#5.16 E5.16 G#5.32 E5.32 D#5.32 C#5.32 G#4.32 E4.32 D#4.32 C#4.32 |
+
+  // --- M17-M20: 华彩颗粒段落 (mf non legato -> f con forza, 8va) ---
+  \section ("C" "颗粒华彩 · non legato & con forza (M17-20)")
+  G#5{st}.16{dy mf txt "non legato"} C#6{ten st}.16 F##5{st}.16 C#6{ten st}.16 F#5{st}.16 C#6{ten st}.16 E5{st}.16 C#6{ten st}.16 F#5.16 A5.16 E5.16 A5.16 D#5.16 A5.16 B#4.16 G#5.16 |
+  E5.16 G#5.16 D#5.16 G#5.16 C#5.16 G#5.16 B4.16 E5.16 (F#4 A4).16{cre} E5.16{cre} (E4 G#4).16{cre} E5.16{cre} (D#4 F#4).16{cre} E5.16{cre} (G#4 B#4 D#5).16{cre} G#5.16{cre} |
+  G#6{st}.16{dy f txt "con forza" ot 8va} C#7{ten st}.16{ot 8va} F##6{st}.16{ot 8va} C#7{ten st}.16{ot 8va} F#6{st}.16{ot 8va} C#7{ten st}.16{ot 8va} E6{st}.16{ot 8va} C#7{ten st}.16{ot 8va} F#6.16 A6.16 E6.16 A6.16 D#6.16 A6.16 B#5.16 G#6.16 |
+  (G#5 C#6 E6).16 G#6.16 (B5 D#6).16 G#6.16 (A5 C#6).16 G#6.16 (G#5 B5).16 E6.16 (F#5 A5 C#6).16 E6.16 (E5 G#5 C#6).16 E6.16 (D#5 F#5 A5 C#6).16 E6.16 (E5 G#5 B#5).16 G#6.16 |
+
+  // --- M21-M24: 抒情歌唱段 (mf dolce) ---
+  \section ("D" "抒情歌唱 · dolce (M21-28)")
+  (C#5 E5 G#5 C#6).2{dy mf txt "dolce" au} (C#5{t} E5{t} G#5{t} C#6{t}).8 C#5.8 G#5.8{d} A5.16 |
+  G#5.32 A5.32 G#5.32 F#5.32 G#5.8 G#5{t}.4 G#5{t}.8 C#5.8 G#5.8{d} C#6.16 |
+  G#5.4 (A4 E5 A5).4 (A4{t} E5{t} A5{t}).8 F#5.8 (D#5 B5).8 (F#5 D#6).8 |
+  (D#5 G#5 D#6).4{au} G#5.2 r.4 |
+
+  // --- M25-M28: 丰满八度再现与属和弦准备 ---
+  (G#4 C#5 E5 G#5{ten}).2{au} (G#4{t} C#5{t} E5{t} G#5{t}).8 (C#5 C#6).8 (G#4 G#5).8{d} (F#4 F#5).16 |
+  (G#4 G#5).32 A5.32 G#5.32 F#5.32 (G#4 G#5).8 (G#4{t} G#5{t}).4 (G#4{t} G#5{t}).8 (D#5 D#6).8 (E5 G#5 E6).8 (F#5 A5 F#6).8 |
+  (C#5 F#5 C#6).4 (G#5 G#6).8{d} (A5 A6).16 (F#5 F#6).32 G#6.32 (F#5 F#6).16 (F#5{t} F#6{t}).8 (D#5 G#5 D#6).8{d} (E5 E6).16 |
+  (D#5 G#5 D#6).16 (C#5 C#6).16 (C#5 C#6).8 (C#5{t} C#6{t}).4 r.16 C#4.16 C#5.16 (E#4 G#4).16 r.16 C#5.16 C#6.16 (E#5 G#5).16 |
+
+  // --- M29-M36: 转入 F# 小调 (3 升号) · Un poco animato ---
+  \ks F#minor \tempo 96 \section ("E" "展开段 · Un poco animato (M29-36)")
+  (G#4 D5 G#5{ten}).8{d dy mf txt "espr."} A5.32 G#5.32 (F#4 F#5{st}).4 (F#4 D5 F#5).8 (G#4 G#5).8 (B4 B5).8 (E5 E6).8 |
+  (B4 B5).4 (C#5 G#5 C#6).4 (C#4 E4).4 (C#5 F#5 C#6{ten}).4 |
+  (C#5 F#5 C#6).4 (D5 F#5 D6).4 (E#4 E#5).8 (F#4 F#5).8 (G#4 G#5).8 (B4 B5).8 |
+  (B4 B5{umordent}).4 (A4 C#5 A5).4 (F#4 A4 C#5).4{txt "molto espr."} (A5 A6).4 |
+  (A5 B5 D6 A6).4{dy f au} (G5 B5 G6).4 (B4 B5).8 (C#5 C#6).8 (E5 E6).8 (A5 A6).8 |
+  (E5 E6).4 (F#5 F#6).4 r.8 (F#5 F#6).8 (E5 E6).8 (D#5 D#6).8 |
+  (F#5 G#5 F#6).4 (E5 G#5 E6).4 r.8 (D5 D6).8 (C#5 C#6).8 (B4 B5).8 |
+  (A4 C#5 A5).4{d} (B4 B5).8 (G#4 G#5{tr (81 32)}).2 |
+
+  // --- M37-M44: tranquillo 间奏与强劲推进 ---
+  \section ("F" "静谧间奏 · tranquillo & 强奏推进 (M37-44)")
+  r.2 (C#5 F#5 C#6).2{dy p au} |
+  r.2 (C#5 G#5 B5).2{au} |
+  r.2 (C#5 F#5 C#6).2{au} |
+  r.2 (C#5 G#5 B5).2{au} |
+  (C#5 C#6).8{dy f} (F#5 F#6).8 (A5 F#6 A6{ten}).2{d} |
+  (G#5 G#6).8 (E5 E6).8 (B4 G#5 B5{ten}).2 (B5 G#6 B6).4 |
+  (A5 F#6 A6).32 G#6.32 (F#5 C#6 F#6).16 (F#5{t} C#6{t} F#6{t}).8 (F#5{t} C#6{t} F#6{t}).2 (B4 G#5 B5).4 |
+  (C#5 A5).32 G#5.32 (A4 C#5 F#5).16 (A4{t} C#5{t} F#5{t}).8 (A4{t} C#5{t} F#5{t}).2 r.16 (D4{st} G#4 B4).16 (D4{st} G#4 C#5).16 (D4{st} G#4 D5).16 |
+
+  // --- M45-M48: 跳音半音织体与左手旋律 ---
+  \section ("G" "跳音织体与六连音风暴 (M45-52)")
+  (F#5{st} A5{st}).16{dy mf} (F#5{st} A5{st}).16 (F#5{st} A5{st}).16 C#6{st}.16 (E#5{st} G#5{st}).16 (E#5{st} G#5{st}).16 (E#5{st} G#5{st}).16 C#6{st}.16 (E5{st} G#5{st}).16 (E5{st} G#5{st}).16 (E5{st} G#5{st}).16 C#6{st}.16 (D#5{st} F#5{st}).16 (D#5{st} F#5{st}).16 (D#5{st} F#5{st}).16 C#6{st}.16 |
+  (D5{st} F#5{st}).16 (D5{st} F#5{st}).16 (D5{st} F#5{st}).16 C#6{st}.16 (C#5{st} F#5{st}).16 (C#5{st} F#5{st}).16 (C#5{st} F#5{st}).16 C#6{st}.16 (B4{st} D5{st} F#5{st}).16 (D5{st} F#5{st}).16 (D5{st} F#5{st}).16 C#6{st}.16 (G#4{st} C#5{st} E#5{st}).16 (C#5{st} E#5{st}).16 (C#5{st} E#5{st}).16 C#6{st}.16 |
+  (F#5{st} A5{st}).16 (F#5{st} A5{st}).16 (F#5{st} A5{st}).16 (F#5{st} C#6{st}).16 (C#5{st} E#5{st} G#5{st}).16 (C#5{st} E#5{st} G#5{st}).16 (C#5{st} E#5{st} G#5{st}).16 (C#5{st} E#5{st} C#6{st}).16 (C#5{st} E5{st} G#5{st}).16 (C#5{st} E5{st} G#5{st}).16 (C#5{st} E5{st} G#5{st}).16 (C#5{st} E5{st} C#6{st}).16 (C#5{st} D#5{st} F#5{st}).16 (C#5{st} D#5{st} F#5{st}).16 (C#5{st} D#5{st} F#5{st}).16 (C#5{st} C#6{st}).16 |
+  (B4{st} D5{st} F#5{st}).16 (B4{st} D5{st} F#5{st}).16 (B4{st} D5{st} F#5{st}).16 (B4{st} C#6{st}).16 (A4{st} C#5{st} F#5{st}).16 (A4{st} C#5{st} F#5{st}).16 (A4{st} C#5{st} F#5{st}).16 (F#5{st} C#6{st}).16 (A4{st} D5{st} F#5{st}).16 (A4{st} D5{st} F#5{st}).16 (A4{st} D5{st} F#5{st}).16 (F#5{st} C#6{st}).16 (G#4{st} C#5{st} E#5{st}).16 (G#4{st} C#5{st} E#5{st}).16 (G#4{st} C#5{st} E#5{st}).16 C#6{st}.16 |
+
+  // --- M49-M52: 六连音风暴 (mf -> f -> ff, M52 8va) ---
+  F#4.16{dy mf tu 6} G#4.16{tu 6} A4.16{tu 6} G#4.16{tu 6} A4.16{tu 6} B4.16{tu 6} A4.16{tu 6} B4.16{tu 6} C#5.16{tu 6} B4.16{tu 6} C#5.16{tu 6} D5.16{tu 6} C#5.16{tu 6} D5.16{tu 6} E5.16{tu 6} D5.16{tu 6} E5.16{tu 6} F#5.16{tu 6} E5.16{tu 6} F#5.16{tu 6} G#5.16{tu 6} A5.16{tu 6} G#5.16{tu 6} F#5.16{tu 6} |
+  A5.16{tu 6} B5.16{tu 6} C#6.16{tu 6} B5.16{tu 6} C#6.16{tu 6} D6.16{tu 6} C#6.16{tu 6} D6.16{tu 6} E6.16{tu 6} D6.16{tu 6} E6.16{tu 6} F#6.16{tu 6} E6.16{tu 6} D6.16{tu 6} C#6.16{tu 6} D6.16{tu 6} C#6.16{tu 6} B5.16{tu 6} C#6.16{tu 6} B5.16{tu 6} A5.16{tu 6} B5.16{tu 6} A5.16{tu 6} G#5.16{tu 6} |
+  A4.16{dy f tu 6} B4.16{tu 6} C#5.16{tu 6} B4.16{tu 6} C#5.16{tu 6} D5.16{tu 6} C#5.16{tu 6} D#5.16{tu 6} E#5.16{tu 6} D#5.16{tu 6} E#5.16{tu 6} F#5.16{tu 6} E#5.16{tu 6 cre} F#5.16{tu 6 cre} G#5.16{tu 6 cre} F#5.16{tu 6 cre} G#5.16{tu 6 cre} A5.16{tu 6 cre} G#5.16{tu 6 cre} A5.16{tu 6 cre} B5.16{tu 6 cre} A5.16{tu 6 cre} B5.16{tu 6 cre} C#6.16{tu 6 cre} |
+  B5.16{dy ff tu 6} C#6.16{tu 6} D6.16{tu 6} C#6.16{tu 6} D6.16{tu 6} E6.16{tu 6} D6.16{tu 6 ot 8va} E6.16{tu 6 ot 8va} F#6.16{tu 6 ot 8va} E#6.16{tu 6 ot 8va} F#6.16{tu 6 ot 8va} G#6.16{tu 6 ot 8va} A6.16{tu 6 ot 8va} G#6.16{tu 6 ot 8va} F#6.16{tu 6 ot 8va} G#6.16{tu 6 ot 8va} F#6.16{tu 6 ot 8va} E6.16{tu 6 ot 8va} F#6.16{tu 6 dec} E6.16{tu 6 dec} D6.16{tu 6 dec} E6.16{tu 6 dec} D6.16{tu 6 dec} C#6.16{tu 6 dec} |
+
+  // --- M53-M60: F# 小调抒情再现与连音华彩 ---
+  \section ("H" "F# 小调主题再现与连音华彩 (M53-60)")
+  (C#5 F#5 A5 C#6).2{dy mp au} r.8 F#4.8 C#5.8{d} B4.16 |
+  C#5.2 C#5{t}.8 E#4.8 C#5.8{d} B#4.16 |
+  C#5.4 D5.4 E5.4{d} F#5.8 |
+  C#5{umordent}.4 B4.4 (F#4 F#5).4{cre} (G#4 G#5).4{cre} |
+  (A4 A5).2{dy mf} (A4{t} A5{t}).8 C#5.8 (A4 A5).8{d} (G#4 G#5).16 |
+  (A4 A5{umordent}).4{d} G#5.16 F#5.16 (G#4 E5 G#5).4{d cre} A5.32{tu 5 cre} B5.32{tu 5 cre} C#6.32{tu 5 cre} D6.32{tu 5 cre} E6.32{tu 5 cre} |
+  (F#5 A5 D6 F#6).2 (F#5{t} A5{t} D6{t} F#6{t}).8 F#5.8 (A4 A5).4 |
+  (G#4 G#5{umordent}).4{d} A5.16{tu 3} B5.16{tu 3} C#6.16{tu 3} D6.16{tu 6} E6.16{tu 6} C#6.16{tu 6} B5.16{tu 6} C#6.16{tu 6} A5.16{tu 6} B5.8{tu 3} G#5.16{tu 3} A5.16{tu 3} G#5.8{tu 3} |
+
+  // --- M61-M64: F# 小调颗粒华彩与六连音切分 ---
+  \section ("I" "F# 小调颗粒华彩与切分高潮 (M61-68)")
+  C#5{st}.16{dy mf txt "non legato"} F#5{ten st}.16 B#4{st}.16 F#5{ten st}.16 B4{st}.16 F#5{ten st}.16 A4{st}.16 F#5{ten st}.16 B4.16 D5.16 A4.16 D5.16 G#4.16 D5.16 E#4.16 C#5.16 |
+  (F#4 A4).16 C#5.16 (E4 G#4).16 C#5.16 (D4 F#4).16 C#5.16 (C#4 E4).16 A4.16 (B3 D4 F#4).16{cre} A4.16{cre} (A3 C#4 F#4).16{cre} A4.16{cre} (B3 D4 F#4).16{cre} A4.16{cre} (G#3 C#4 E#4).16{cre} C#5.16{cre} |
+  r.16{dy f tu 6} (F#5 F#6).16{tu 6} C#6.16{tu 6} r.16{tu 6} (F#5 F#6).16{tu 6} B#5.16{tu 6} r.16{tu 6} (F#5 F#6).16{tu 6} B5.16{tu 6} r.16{tu 6} (F#5 F#6).16{tu 6} A5.16{tu 6} r.16{tu 6} (B4 B5).16{tu 6} D5.16{tu 6} r.16{tu 6} (A4 A5).16{tu 6} D5.16{tu 6} r.16{tu 6} (G#4 G#5).16{tu 6} D5.16{tu 6} r.16{tu 6} (E#4 E#5).16{tu 6} D5.16{tu 6} |
+  r.16{tu 6} (A4 A5).16{tu 6} C#5.16{tu 6} r.16{tu 6} (G#4 G#5).16{tu 6} C#5.16{tu 6} r.16{tu 6} (F#4 F#5).16{tu 6} C#5.16{tu 6} r.16{tu 6} (E4 E5).16{tu 6} C#5.16{tu 6} r.16{tu 6} (F#4 F#5).16{tu 6} D5.16{tu 6} r.16{tu 6} (F#4 F#5).16{tu 6} C#5.16{tu 6} r.16{tu 6 dec} (F#4 F#5).16{tu 6 dec} B4.16{tu 6 dec} (E#4 G#4).16{tu 6 dec} A4.16{tu 6 dec} B4.16{tu 6 dec} |
+
+  // --- M65-M68: 复调 dolce & espr. ---
+  (F#4 A4 C#5).2{dy mf au} (F#4{t} A4{t} C#5{t}).8 F#4.8 C#5.8{d} D5.16 |
+  C#5.32 D5.32 C#5.32 B4.32 C#5.8 C#5{t}.4 C#5{t}.8 F#4.8 C#5.8{d} F#5.16 |
+  C#5.4 (A4 D5).4{txt "dolce"} (A4{t} D5{t}).8 B4.8 E5.8 (B4 G#5).8 |
+  (B4 G#5).4 C#5.4 G#5.16{tu 6 cre} E5.16{tu 6 cre} C#5.16{tu 6 cre} E5.16{tu 6 cre} C#5.16{tu 6 cre} G#4.16{tu 6 cre} (G#4{t} G#5).8{txt "espr."} (A4 A5).8 |
+
+  // --- M69-M72: 强奏交响推进 (f) ---
+  \section ("J" "高潮再现与六连音海浪 (M69-80)")
+  (B4 D5 G5 B5).4{d dy f au} (C#5 C#6).16 (D5 D6).16 (C#5 C#6).8 (B4 B5).8 (A4 A5).8{d} (G#4 G#5).16 |
+  A5.32 B5.32 (C#5 C#6).16 (C#5{t} C#6{t}).8 (C#5{t} C#6{t}).2 r.16 (B4 B5).16 (C#5 C#6).16 (B4 B5).16 |
+  (A4 A5).32 G#5.32 (F#4 F#5).16 (F#4{t} F#5{t}).8 (F#4{t} F#5{t}).4 r.8 (F#4 F#5).8 (A4 A5).8{d} (G#4 G#5).16 |
+  (F#4{st} A4{st} C#5{st} F#5{st}).16 F#4{st}.16 G#4{st}.16 A4{st}.16 B4{st}.16 G#4{st}.16 A4{st}.16 B4{st}.16 (C#4{st} C#5{st}).16 (B3{st} B4{st}).16 (C#4{st} C#5{st}).16 (D4{st} D5{st}).16 (C#4{st} C#5{st}).16 (B3{st} B4{st}).16 (A#3{st} A#4{st}).16 (F#4{st} F#5{st}).16 |
+
+  // --- M73-M80: 辉煌移调再现与属音准备 ---
+  (C#5 C#6{ten}).8{d dy f} D6.32 C#6.32 (B4 B5{st}).4 (B4 B5).8 (C#5 C#6).8 (E5 E6).8 (A5 A6).8 |
+  (E5 E6).4 (F#5 C#6 F#6).2 r.4 |
+  (F#5 B5 F#6).4 (G5 B5 G6).4 (A#4 A#5).8 (B4 B5).8 (C#5 C#6).8 (E5 E6).8 |
+  (E5 E6).4 (D5 F#5 D6).4 (B4 D5 F#5).4 (D5 D6).4 |
+  (D5 G5 B5 D6).4 (C5 C6).4 (E4 E5).8 (F#4 F#5).8 (A4 A5).8 (D5 D6).8 |
+  (A4 A5).4 (B4 B5).4 r.8 (B4 B5).8 (A4 A5).8 (G#4 G#5).8 |
+  (B4 D5 B5).4 (A4 C#5 F#5 A5).4 (A4{t} C#5{t} F#5{t} A5{t}).8 (A4 A5).8 (G#4 G#5).8 (F#4 F#5).8 |
+  (A4 D5 F#5 A5).4{d} (B4 B5).8 (G#4 B#4 D5 G#5{tr (81 32)}).2 |
+
+  // --- M81-M90: 转回 4 升号 · Molto animato -> trionfante -> fff 凯旋尾声 ---
+  \ks C#minor \tempo 102 \section ("K" "凯旋尾声 · Molto animato & trionfante (M81-90)")
+  (E#4 E#5).8{dy mf} (G#4 G#5).8 (C#5 C#6).2{d} |
+  (F#4 F#5).8 (G#4 G#5).8 (C#5 C#6).2{d} |
+  (E#4 E#5).8 (G#4 G#5).8 (C#5 C#6).2{d} |
+  (A4 A5).8 (C#5 C#6).8 (F#5 F#6).2 (G#5 G#6).4 |
+  (E#4 E#5).16{dy f txt "trionfante"} G#5.16 (C#5 C#6).8 (C#5{t} C#6{t}).2 r.4 |
+  (D#4 D#5).16 F#5.16 (C#5 C#6).8 (C#5{t} C#6{t}).2 r.4 |
+  (E#4 E#5).16 G#5.16 (C#5 C#6).8 (C#5{t} C#6{t}).2 r.4 |
+  (A4 A5).16{cre} C#6.16{cre} (F#5 C#6 F#6).8{cre} (F#5{t} C#6{t} F#6{t}).2{cre} (A5 A6).4{cre} |
+  (G#5{st} C#6{st} E#6{st} G#6{st}).8{dy ff} (G#5{st} C#6{st} E#6{st} G#6{st}).8 (G#5{st} C#6{st} E#6{st} G#6{st}).16 (G#5{st} C#6{st} E#6{st} G#6{st}).8 (G#5{st} C#6{st} E#6{st} G#6{st}).16 r.16 (G#5{st} C#6{st} E#6{st} G#6{st}).8{cre} (G#5{st} C#6{st} E#6{st} G#6{st}).16{cre} (G#5{st} C#6{st} E#6{st} G#6{st}).8{cre} (G#5{st} C#6{st} E#6{st} G#6{st}).8{cre} |
+  (G#5{st} C#6{st} E#6{st} G#6{st}).8{dy fff} r.8 r.4 r.2{fermata medium} |
+
+  // 右手第二声部 (M24, M37-40, M68, M81-84 有双声部，其余小节为空不显示多余休止符)
+  \voice
+  | | | | | | | |
+  | | | | | | | |
+  | | | | | | |
+  r.2 (A4 C#5).4 (G#4 B#4).4 |
+  | | | |
+  | | | | | | | |
+  (A3 C#4).8{dy mf txt "tranquillo"} F#4.8 A4.2{d} |
+  (B3 G#4).8 E4.8 B3.2{d} |
+  (A3 C#4).8 F#4.8 A4.2{d} |
+  (E4 B4).8 G#4.8 E4.2{d} |
+  | | | | | | | |
+  | | | | | | | |
+  | | | | | | | |
+  | | |
+  r.4 G#4.16 E4.16 F#4.16 E5.16 r.2 |
+  | | | | | | | | | | | |
+  r.2 E#6.8{gr} E#6{tr (90 32)}.4{d} r.8 |
+  r.2 F#6.8{gr} F#6{tr (92 32)}.4{d} r.8 |
+  r.2 G#6.8{gr ot 8va} G#6{tr (93 32)}.4{d ot 8va} r.8 |
+  r.2 C#7.8{gr ot 8va} C#7{tr (99 32)}.4{ot 8va} r.4 |
+  | | | | | |
+
+  // =========================================================================
+  // 左手 Left Hand (Staff 2 · Bass Clef, M17/M19/M47 切高音谱号)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef F4
+  \ks C#minor
+
+  \voice
+  // --- M1-M4 ---
+  C#4.4{dy p spd} C#4.4 C#4.4 C#4.4{spe} |
+  C#4.4{spd} C#4.4 C#4.4 C#4.4{spe} |
+  C#4.4{spd} C#4.4 C#4.4 C#4.4{spe} |
+  C#4.4{spd} C#4.4 C#4.4 G#3.8{cre} D#3.8{cre spe} |
+
+  // --- M5-M8 ---
+  r.4{spd} C#4.4{dy mp} C#4.4 C#4.4{spe} |
+  r.4{spd} C#4.4 C#4.4 C#4.4{spe} |
+  C#3.16{spd} G#3.16 E4.16 C#3.16 G#3.16 E4.16 C#3.16 G#3.16 E4.16{cre} C#3.16{cre} G#3.16{cre} E4.16{cre} C#3.16{cre} G#3.16{cre} E4.16{cre} C#3.16{cre} |
+  C#3.16{dy mf sph} G#3.16 E4.16 C#3.16 G#3.16{cre} E4.16{cre} C#3.16{cre} G#3.16{cre} E4.16{cre} C#3.16{cre} G#3.16{cre} E4.16{cre} C#4.16{dy f} G#3.16 E3.16 C#3.16{spe} |
+
+  // --- M9-M12 ---
+  C#2.16{dy mp spd} G#2.16 E3.16 D#3.16 E3.16 F#3.16 G#3.16 C#4.16{spu} F#2.16{spd} C#3.16 A#3.16 F#3.16 G#3.16 A#3.16 C#4.16 F#4.16{spe} |
+  C#3.16{spd} G#3.16 E4.16 G#3.16 E3.16 F#3.16 G#3.16 C#4.16{spu} F#2.16{spd} C#3.16 A#3.16 F#3.16 C#4.16 A#3.16 F#3.16 C#3.16{spe} |
+  F#2.16{spd} C#3.16 A3.16 E3.16 F#3.16 A3.16 D#4.16 C#4.16{spu} G#2.16{spd} D#3.16 C#4.16 F#3.16 B#3.16 F#3.16 G#3.16 B#3.16{spe} |
+  C#3.16{spd} G#3.16 E4.16 G#3.16 F#3.16 G#3.16 C#4.16 D#4.16{spu} (A#2 F#3 A#3).4{au spd cre} (G#2 F#3 B#3).4{au spd cre spe} |
+
+  // --- M13-M16 ---
+  C#3.16{dy mf spd} G#3.16 E4.16 G#3.16 E3.16 F#3.16 G#3.16 C#4.16{spu} F#2.16{spd} C#3.16 A#3.16 F#3.16 C#4.16 A#3.16 F#3.16 C#3.16{spe} |
+  E2.16{spd} B2.16 G#3.16 E3.16 G#3.16 C#4.16 D#4.16 E4.16{spu} E#2.16{spd} C#3.16 G#3.16 E#3.16 C#4.16 G#3.16 E#3.16 C#3.16{spe} |
+  F#2.16{spd cre} C#3.16{cre} A3.16{cre} E3.16{cre} F#3.16{cre} A3.16{cre} C#4.16{cre} E4.16{cre spu} G#2.16{spd cre} D#3.16{cre} C#4.16{cre} F#3.16{cre} G#2.16{cre} D#3.16{cre} B#3.16{cre} F#3.16{cre spe} |
+  C#2.16{dy f} G#2.16 C#3.16 E3.16 G#3.16 C#4.16 D#4.16 E4.16 r.2 |
+
+  // --- M17-M20 ---
+  \clef G2 (C#5{st} E5{st}).8{dy mf} (A#4{st} D#5{st}).8 (A4{st} D5{st}).8 (G#4{st} C#5{st}).8 (D#4 A4).8 (C#4 A4).8 (B#3 F#4).8 (G#3 D#4).8 |
+  \clef F4 (C#4 G#4).8 (B3 G#4).8 (A3 G#4).8 (G#3 E4).8 (F#2{st} F#3{st}).8{cre} (E2{st} E3{st}).8{cre} (D#2{st} D#3{st}).8{cre} (G#1{st} G#2{st}).8{cre} |
+  \clef G2 (C#6{st} E6{st}).8{dy f ot 8va} (A#5{st} D#6{st}).8{ot 8va} (A5{st} D6{st}).8{ot 8va} (G#5{st} C#6{st}).8{ot 8va} (D#5 A5).8 (C#5 A5).8 (B#4 F#5).8 (G#4 D#5).8 |
+  \clef F4 (C#4 C#5).8 (B3 B4).8 (A3 A4).8 (G#3 G#4).8 (F#3{st} F#4{st}).8 (E3{st} E4{st}).8 (D#2{st} D#3{st}).8 (G#1{st} G#2{st}).8 |
+
+  // --- M21-M24 ---
+  (C#2 C#3).16{dy mf spd} G#3.16 C#4.16 E4.16 G#4.16 E4.16 C#4.16 G#3.16{spu} C#3.16{spd} F#3.16 B3.16 D#4.16 F#4.16 D#4.16 B3.16 F#3.16{spe} |
+  C#3.16{spd} G#3.16 C#4.16 E4.16 G#4.16 E4.16 C#4.16 G#3.16{spu} C#3.16{spd} F#3.16 B3.16 D#4.16 F#4.16 D#4.16 B3.16 F#3.16{spe} |
+  F#2.16{spd} F#3.16 A3.16 C#4.16 E4.16 C#4.16 A3.16 F#3.16{spu} B2.16{spd} F#3.16 A3.16 C#4.16 F#4.16 D#4.16 B3.16 F#3.16{spe} |
+  E2.16{spd} B2.16 E3.16 G#3.16 B3.16 D#4.16 B3.16 G#3.16{spu} D#3.16{spd} A3.16 C#4.16 F#3.16{spu} G#2.16{spd} D#3.16 B#3.16 D#3.16{spe} |
+
+  // --- M25-M28 ---
+  (C#2 C#3).16{spd} G#3.16 E4.16 G#3.16 E4.16 G#3.16 E4.16 G#3.16{spu} D#2.16{spd} B2.16 A#3.16 F#3.16 C#4.16 F#3.16 A#3.16 F#3.16{spe} |
+  E2.16{spd} C#3.16 G#3.16 C#3.16 G#3.16 C#3.16 G#3.16 C#3.16{spu} E#2.16{spd} C#3.16 G#3.16 D#3.16 G#3.16 C#3.16 F#3.16 D#3.16{spe} |
+  F#2.16{spd} C#3.16 F#3.16 A3.16 C#4.16 F#4.16 C#4.16 A3.16{spu} G#2.16{spd} F#3.16 C#4.16 A#3.16{spu} B#2.16{spd} G#3.16 D#4.16 B#3.16{spe} |
+  C#3.16{spd} G#3.16 E4.16 G#3.16 E4.16 G#3.16 E4.16 G#3.16{spu} (C#2{st} G#2 E#3).4{au} (C#3 G#3 E#4{st}).4{au} |
+
+  // --- M29-M36 (转入 F# 小调) ---
+  \ks F#minor (B1{st} F#2 B2).8{dy mf} (B1{st} F#2 B2).8 (B1{t} F#2{t} B2{t}).16 (B1{st} F#2 B2).8{d} (E2{st} B2 E3).8 (E2{st} B2 E3).8 (E2{t} B2{t} E3{t}).16 (E2{st} B2 E3).8{d} |
+  (A1{st} E2 A2).8 (A1{st} E2 A2).8 (A1{t} E2{t} A2{t}).16 (A1{st} E2 A2).8{d} A2{st}.8{spd} (E3{st} G#3).8{spu} A#2{st}.8{spd} (F#3{st} A#3).8{spe} |
+  (B1{st} F#2 B2).8 (B1{st} F#2 B2).8 (B1{t} F#2{t} B2{t}).16 (B1{st} F#2 B2).8{d} (E#2{st} C#3 E#3).8 (E#2{st} C#3 E#3).8 (E#2{t} C#3{t} E#3{t}).16 (E#2{st} C#3 E#3).8{d} |
+  (F#2{st} C#3 F#3).8 (F#2{st} C#3 F#3).8 (F#2{t} C#3{t} F#3{t}).16 (F#2{st} C#3 F#3).8{d} F#2{st}.8{spd} (F#3{st} A3).8 C#3{st}.8{spu} (A3{st} C#4).8 |
+  E2.16{dy f spd} E3.16 G3.16 B3.16 D4.16 B3.16 G3.16 E3.16{spu} A2.16{spd} E3.16 A3.16 C#4.16 E4.16 C#4.16 A3.16 E3.16{spe} |
+  D2.16{spd} D3.16 F#3.16 A3.16 C#4.16 A3.16 F#3.16 D3.16{spu} G#2.16{spd} D#3.16 F#3.16 B#3.16 F#3.16 D#3.16 G#2.16 D#3.16{spe} |
+  C#2.16{spd} G#2.16 C#3.16 E3.16 G#3.16 E3.16 C#3.16 G#2.16{spu} C#2.16{spd} B2.16 D3.16 F#3.16 B3.16 F#3.16 D3.16 B2.16{spe} |
+  (C#2{st} C#3).8{spd} (C#3{st} F#3 A3).8{spu} (C#3{t} F#3{t} A3{t}).16 (F#3{st} A3 C#4).8{d} (C#2{st} C#3).8{spd} (C#3{st} E#3 G#3).8{spu} (C#3{t} E#3{t} G#3{t}).16 (E#3{st} G#3 C#4).8{d} |
+
+  // --- M37-M44 ---
+  r.4{spd} C#4.4{dy mp} C#4.4 C#4.4{spe} |
+  r.4{spd} B3.4 B3.4 B3.4{spe} |
+  r.4{spd} C#4.4 C#4.4 C#4.4{spe} |
+  r.4{spd} B3.4 B3.4 B3.4{spe} |
+  (D2{st} D3).8{dy f spd} (F#3{st} A3 C#4).8 (F#3{st} A3 C#4).16 (F#3{st} A3 C#4).8{spu} (F#3{st} A3 C#4).16 r.16 (F#3{st} A3 C#4).8 (F#3{st} A3 C#4).16 (F#3{st} A3 C#4).8 (F#3{st} A3 C#4).8 |
+  (E2{st} E3).8{spd} (G#3{st} B3 E4).8 (G#3{st} B3 E4).16 (G#3{st} B3 E4).8{spu} (G#3{st} B3 E4).16 r.16 (G#3{st} B3 E4).8 (G#3{st} B3 E4).16 (G#3{st} B3 E4).8 (G#3{st} B3 E4).8 |
+  (F#3{st} C#4).8{spd} (C#4{st} F#4 A4).8 (A3{st} C#4 G#4).8 (A3{st} C#4 E4).16 (G#3{st} B3).16{spu} (G#3{t} B3{t}).16 (G#2{st} G#3).8{spd} A3.16 A3{t}.16 (G#3{st} B3).16{spu} (G#3{st} C#4).16 (G#3{st} D4).16 |
+  (F#2{st} C#3).8{spd} (F#3{st} A3).8 (C#3{st} G#3).8 (F#3{st} E4).16 (F#3{st} B3).16{spu} (F#3{t} B3{t}).16 (G#2{st} G#3).8{spd} (A2{st} A3).16 (A2{t} A3{t}).16 (B2{st} B3).16{spu} (C#3{st} C#4).16 (D3{st} D4).16 |
+
+  // --- M45-M48 (M47 切高音谱号, M48 切回低音谱号避免小节内换谱号) ---
+  r.1 |
+  r.1 |
+  \clef G2 F#4.8{d dy mf} A4.16 A4{t}.8 G#4.8 G#4{t}.16 E4.8{d} D#4.8 B3.8 |
+  \clef F4 D4.8{d} F#4.16 F#4{t}.8 C#4.8 C#4{t}.16 A3.8{d} (G#2 G#3).8 (C#2 C#3).8 |
+
+  // --- M49-M52 (M49-50 双音震音等价展开为 32 分音符交替; M51-52 双声部) ---
+  F#2.32{dy mf} F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 |
+  F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 F#2.32 F#3.32 |
+  r.8 (F#3 A3 C#4 E4).4{dy f} (D#3 G#3 B#3 D#4).4 (D3 F#3 B3 D4).4{cre} (F#3 A3 B3 C#4 F#4).8{cre} |
+  r.8 (B3 D4 G4).4{dy ff} (A3 C#4 F#4).4 (B3 D#4 E4 G#4).4{dec} (G#3 C#4 E4).8{dec} |
+
+  // --- M53-M60 ---
+  F#2.16{dy mp spd} C#3.16 A3.16 F#3.16 C#3.16 F#3.16 A3.16 F#3.16 C#3.16 F#3.16 A3.16 F#3.16 C#3.16 F#3.16 A3.16 F#3.16{spe} |
+  E#2.16{spd} C#3.16 G#3.16 E#3.16 C#3.16 E#3.16 G#3.16 E#3.16 C#3.16 E#3.16 G#3.16 E#3.16 C#3.16 E#3.16 G#3.16 E#3.16{spe} |
+  E2.16{spd} D3.16 G3.16 D3.16 B2.16 D3.16 G3.16 D3.16 E2.16 D3.16 G3.16 D3.16 B2.16 D3.16 G3.16 D3.16{spe} |
+  D#2.16{spd} B2.16 F#3.16 D#3.16 B2.16 F#3.16 B3.16 F#3.16 B2.16{cre} F#3.16{cre} D#4.16{cre} F#3.16{cre} B2.16{cre} F#3.16{cre} B3.16{cre} F#3.16{cre spe} |
+  D3.16{dy mf spd} A3.16 F#4.16 A3.16 D3.16 A3.16 C#4.16 A3.16 D3.16 A3.16 F#4.16 A3.16 D3.16 A3.16 C#4.16 A3.16{spe} |
+  C#3.16{spd} A3.16 F#4.16 A3.16 C#3.16 A3.16 C#4.16 A3.16{spu} C#3.16{spd cre} G#3.16{cre} C#4.16{cre} G#3.16{cre} (C#3 C#4).8{cre} (C#2 C#3).8{cre spu} |
+  (C2 C3).16{spd} D3.16 F#3.16 A3.16 C4.16 D4.16 F#4.16 A4.16 C5.16 A4.16 F#4.16 D4.16 C4.16 A3.16 F#3.16 D3.16{spe} |
+  (C#2 C#3).16{spd} G#2.16 C#3.16 E#3.16 G#3.16 C#4.16 E#4.16 G#4.16 (C#2{ten} C#3).4 (E#3 G#3 B3 C#4 E#4).4{au spu} |
+
+  // --- M61-M64 ---
+  (F#4{st} A4{st}).8{dy mf} (D#4{st} G#4{st}).8 (D4{st} G4{st}).8 (C#4{st} F#4{st}).8 (G#3 D4).8 (F#3 D4).8 (E#3 B3).8 (C#3 G#3).8 |
+  (F#3 C#4).8 (E3 C#4).8 (D3 F#3).8 (C#3 F#3).8 (B1{st} B2{st}).8{cre} (A1{st} A2{st}).8{cre} (G#1{st} G#2{st}).8{cre} (C#1{st} C#2{st}).8{cre} |
+  (F#2{st} C#3 A3).8{au dy f spd} (G#3{st} B#3 D#4).8{spu} (G3{st} B3 D4).8 (F#3{st} A3 C#4).8 (F#3{st} G#3 B3 D4).8 (F#3{st} A3 C#4).8 (D3{st} E#3 G#3 B3).8 (C#3{st} G#3 C#4).8 |
+  (F#2{st} C#3 F#3).8{spd} (G#3{st} B3 E4).8{spu} (F#3{st} A3 D4).8 (E3{st} A3 C#4).8 (D3{st} F#3 A3).8 (C#3{st} E3 A3).8 (G#2{st} D3 G#3).8 (C#2{st} G#2 C#3).8{au spd spu} |
+
+  // --- M65-M68 (流畅十六分伴奏线，M68 第 2 拍上行音型置于右手 V2) ---
+  F#2.16{dy mf spd} C#3.16 F#3.16 A3.16 F#3.16 A3.16 C#4.16 F#4.16{spu} F#3.16{spd} B3.16 D4.16 F#4.16 A4.16 G#4.16 F#4.16 G#4.16{spe} |
+  F#3.16{spd} C#4.16 F#4.16 A4.16 G#4.16 F#4.16 C#4.16 B3.16{spu} F#3.16{spd} B3.16 E4.16 F#4.16 G#4.16 F#4.16 E4.16 G#4.16{spe} |
+  B2.16{spd} A3.16 F#4.16 D4.16 A4.16 F#4.16 D4.16 A3{ten}.16{spu} E3.16{spd} D4.16 E4.16 D4.16 G#4.16 D4.16 B4.16 E4.16{spe} |
+  A2.16{spd} G#3.16 C#4.16 B3.16 r.4 (A3 C#4 E4).4{au spu} (D2 D3).4 |
+
+  // --- M69-M72 (M69-71 左手双声部) ---
+  r.16 (B3 D4).16{dy f} (B3 D4).16 (B3 D4).16 r.16 (B3 D4).16 (B3 D4).16 (B3 D4).16 r.16 (G#3 C#4 E#4).16 (G#3 C#4 E#4).16 (G#3 C#4 E#4).16 r.16 (E#3 G#3 B3).16 (E#3 G#3 B3).16 (E#3 G#3 B3).16 |
+  r.16 (A3 C#4).16 (A3 C#4).16 (A3 C#4).16 r.16 (A3 C#4).16 r.16 (A3 C#4).16 r.16 (D#3 A3 C#4).16 (D#3 A3 C#4).16 (D#3 A3 C#4).16 r.16 (F#3 A3 C#4).16 (F#3 A3 C#4).16 (F#3 A3 C#4).16 |
+  r.16 (F#3 B3 D4).16 (F#3 B3 D4).16 (F#3 B3 D4).16 r.16 (F#3 B3 D4).16 (F#3 B3).16 (F#3 A3).16 r.16 (F#3 A#3 D4).16 (F#3 A#3 D4).16 r.16 r.16 (G#3 B3 E#4).16 (G#3 B3 E#4).16 (G#3 B3 E#4).16 |
+  (F#2{st} F#3{st}).16{spd} F#3{st}.16{spu} G#3{st}.16 A3{st}.16 B3{st}.16 G#3{st}.16 A3{st}.16 B3{st}.16 (F#2{st} F#3{st}).8 r.16 (F#2{st} F#3{st}).16 r.8 (F#2{st} F#3{st}).8 |
+
+  // --- M73-M80 ---
+  (E2{st} E3).8{dy f spd} (G3{st} B3 D4).8{spu} (G3{t} B3{t} D4{t}).16 (G3{st} B3 D4).8{d} (A1{st} A2).8{spd} (A3{st} C#4 E4).8{spu} (A3{t} C#4{t} E4{t}).16 (A3{st} C#4 E4).8{d} |
+  (D2 D3).8{spd} (F#3 A3 C#4).8{spu} (F#3{t} A3{t} C#4{t}).16 (F#3 A3 C#4).8{d} (D2 D3 F#3 C#4{ten}).4 (D#2 D#3 F#3 C#4{ten}).4 |
+  (E2{st} E3).8{spd} (G3{st} B3 D4).8{spu} (G3{t} B3{t} D4{t}).16 (G3{st} B3 D4).8{d} (A#1{st} A#2).8{spd} (E3{st} F#3 C#4).8{spu} (E3{t} F#3{t} C#4{t}).16 (E3{st} F#3 C#4).8{d} |
+  (B1{st} B2).8{spd} (F#3{st} B3 D4).8{spu} (F#3{t} B3{t} D4{t}).16 (F#3{st} B3 D4).8{d} (B1 B2).4{spd} (F#3 B3 D4 F#4).4{au spu} |
+  (A1 A2).16{tu 6 spd} D3.16{tu 6} G3.16{tu 6} B3.16{tu 6} G3.16{tu 6} D3.16{tu 6} A2.16{tu 6} D3.16{tu 6} G3.16{tu 6} B3.16{tu 6} G3.16{tu 6} D3.16{tu 6 spu} D2.16{tu 6 spd} D3.16{tu 6} F#3.16{tu 6} A3.16{tu 6} C4.16{tu 6} F#3.16{tu 6} D3.16{tu 6} F#3.16{tu 6} A3.16{tu 6} C4.16{tu 6} A3.16{tu 6} F#3.16{tu 6 spe} |
+  G2.16{tu 6 spd} E3.16{tu 6} F#3.16{tu 6} B3.16{tu 6} F#3.16{tu 6} E3.16{tu 6} G2.16{tu 6} F#3.16{tu 6} A3.16{tu 6} B3.16{tu 6} A3.16{tu 6} F#3.16{tu 6 spu} C#2.16{tu 6 spd} C#3.16{tu 6} E#3.16{tu 6} G#3.16{tu 6} B3.16{tu 6} G#3.16{tu 6} C#3.16{tu 6} G#3.16{tu 6} B3.16{tu 6} E#4.16{tu 6} B3.16{tu 6} G#3.16{tu 6 spe} |
+  (F#2 F#3).8 (G#2 G#3).8 (A2 A3).8 (B2 B3).8 (C#3 C#4).8 (D#2 D#3).8 (E#2 E#3).8 (F#2 F#3).8 |
+  (D2 D3).4{spd} (F#3 B#3 D4 F#4).4{spu} (G#1 G#2).8{spd} (D3 G#3 B#3).8 (G#3 B#3 D4 G#4).4{spe} |
+
+  // --- M81-M90 (转回 4 升号) ---
+  \ks C#minor C#2.16{dy mf spd} G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16{spe} |
+  B1.16{spd} F#2.16 C#3.16 F#2.16 B1.16 F#2.16 C#3.16 F#2.16 B1.16 F#2.16 C#3.16 F#2.16 B1.16 F#2.16 C#3.16 F#2.16{spe} |
+  C#2.16{spd} G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16 C#2.16 G#2.16 E#3.16 G#2.16{spe} |
+  B1.16{spd} F#2.16 C#3.16 F#2.16 B1.16 F#2.16 C#3.16 F#2.16 B1.16 F#2.16 C#3.16 F#2.16 B1.16 F#2.16 D#3.16 F#2.16{spe} |
+  (C#2{st} C#3).8{d dy f spd} (G#3{st} G#4).16 (G#3{t} G#4{t}).8 (F#3{st} F#4).8 (F#3{t} F#4{t}).16 (E#3{st} E#4).8{d spu} (C#3{st} C#4).8 (G#2{st} G#3).8 |
+  (C#2{st} C#3).8{d spd} (G#3{st} G#4).16 (G#3{t} G#4{t}).8 (F#3{st} F#4).8 (F#3{t} F#4{t}).16 (E#3{st} E#4).8{d spu} (C#3{st} C#4).8 (G#2{st} G#3).8 |
+  (C#2{st} C#3).8{d spd} (G#3{st} G#4).16 (G#3{t} G#4{t}).8 (F#3{st} F#4).8 (F#3{t} F#4{t}).16 (E#3{st} E#4).8{d spu} (C#3{st} C#4).8 (G#2{st} G#3).8 |
+  (C#2{st} C#3).8{d spd cre} (G#3{st} G#4).16{cre} (G#3{t} G#4{t}).8{cre} (A3{st} A4).8{cre} (A3{t} A4{t}).16{cre} (G#3{st} G#4).8{d spu cre} (F#3{st} F#4).8{cre} (A3{st} A4).8{cre} |
+  (C#2{st} G#2{st} C#3{st}).8{dy ff spd} (C#2{st} G#2{st} C#3{st}).8 (C#2{st} G#2{st} C#3{st}).16 (C#2{st} G#2{st} C#3{st}).8{spu} (C#2{st} G#2{st} C#3{st}).16 r.16 (C#2{st} G#2{st} C#3{st}).8{cre} (C#2{st} G#2{st} C#3{st}).16{cre} (C#2{st} G#2{st} C#3{st}).8{cre} (C#2{st} G#2{st} C#3{st}).8{cre} |
+  (C#2{st} G#2{st} C#3{st}).8{dy fff} r.8 r.4 r.2{fermata medium} |
+
+  // 左手第二声部 (M1-6, M37-40, M51-52, M69-71 有独立低音声部，其余小节空)
+  \voice
+  C#3.1{dy p} |
+  C#3.1 |
+  C#3.1 |
+  C#3.1 |
+  (A2{ten} E3).1{dy mp} |
+  (B2{ten} F#3).1 |
+  | | | | | | | | | | | | | | | | | | | | | |
+  | | | | | | | |
+  (F#2{ten} F#3).1{dy mp} |
+  (F#2{ten} F#3).1 |
+  (F#2{ten} F#3).1 |
+  (F#2{ten} F#3).1 |
+  | | | | | | | | | |
+  (F#1 F#2).1{dy f} |
+  (F#1 F#2).1{dy ff} |
+  | | | | | | | | | | | | | | | |
+  (G2 G3).4{dy f spd} G3.4{spu} (C#2 C#3).4{spd} C#3.4{spe} |
+  (F#2 F#3).4{spd} F#3.8 E3.8{spu} (D#2 D#3).4{spd} D#3.4{spe} |
+  (B1 B2).4{spd} B2.4{spu} (G#1 G#2).8{d spd} (D2 D3).16{spu} (C#2 C#3).4{spd spe} |
+  | | | | | | | | | | | | | | | | | | |

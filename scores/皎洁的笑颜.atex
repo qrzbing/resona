@@ -1,0 +1,96 @@
+\title "皎洁的笑颜 (Moonlike Smile)"
+\artist "陈致逸 曲 / 梅特纳的萍卡美娜 制谱"
+\tempo 89
+\track "Piano"
+  \instrument acousticgrandpiano
+
+  // =========================================================================
+  // 右手 Right Hand (Staff 1 · Treble Clef · M1-16 Eb Major · M17-26 Db Major · 4/4)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef G2
+  \ks Eb
+  \ts (4 4)
+  \beaming (8 4 4)
+  \beaming (16 8 4 4)
+
+  // --- M1-M8: 引子 · Andantino amabile (p dolce -> mp -> decresc.) ---
+  \section ("A" "引子 · Andantino amabile (M1-8)")
+  G5.8{dy p} Bb4.8 G5.8 Bb4.8 G5.8 Bb4.8 Ab5.8 Bb4.8 |
+  G5.8 Bb4.8 G5.8 Bb4.8 G5.8 Bb4.8 Eb5.8 F5.8 |
+  G5.8 Bb4.8 G5.8 Bb4.8 G5.8 Bb4.8 Ab5.8 Bb4.8 |
+  Bb5.8 Bb4.8 Ab5.8 Bb4.8 G5.8 Bb4.8 F5.4 |
+  Eb5.8 Bb4.8 Eb5.8 Bb4.8 Eb5.8 Bb4.8 F5.8 Bb4.8 |
+  Eb5.8 Bb4.8 Eb5.8 Bb4.8 Eb5.8 Bb4.8 Bb5.4 |
+  Eb5.8{dy mp} Bb4.8 Eb5.8 F5.8 G5.8{beam merge} F5.16{tu 3} G5.16{tu 3} F5.16{tu 3} Eb5.8 Bb4.8 |
+  Eb5.8{dec} Bb4.8{dec} Eb5.8{dec} F5.8{dec} G5.8{dec beam merge} F5.16{tu 3 dec} G5.16{tu 3 dec} F5.16{tu 3 dec} Eb5.8{dec} F5.8{dec} |
+
+  // --- M9-M16: 流动伴奏 · 主题展开 (p cresc. -> mp) ---
+  \section ("B" "流动伴奏 · 主题展开 (M9-16)")
+  G5.8{dy p cre} Bb4.8{cre} G5.8{cre} Bb4.8{cre} G5.8{cre} Bb4.8{cre} Ab5.8{cre} Bb4.8{cre} |
+  G5.8{dy mp} Bb4.8 G5.8 Bb4.8 G5.8 Bb4.8 Eb5.8 F5.8 |
+  G5.8 Bb4.8 G5.8 Bb4.8 G5.8 Bb4.8 G5.8 Ab5.8 |
+  Bb5.8 Bb4.8 Eb6.4 Bb5.8{beam merge} Ab5.16{tu 3} Bb5.16{tu 3} Ab5.16{tu 3} G5.8 F5.8 |
+  Eb5.8 Bb4.8 Eb5.8 Bb4.8 Eb5.8 Bb4.8 Bb5.4 |
+  Eb6.8 Eb5.8 Bb5.8 Ab5.8 G5.8{beam merge} F5.16{tu 3} G5.16{tu 3} F5.16{tu 3} Eb5.8 Bb4.8 |
+  Eb5.8 Bb4.8 Eb5.8 F5.8 G5.8{beam merge} F5.16{tu 3} G5.16{tu 3} F5.16{tu 3} Eb5.8 Bb4.8 |
+  \db Eb5.8 Bb4.8 Eb5.8 Bb5.8 Ab5.8{beam merge} G5.16{tu 3} Ab5.16{tu 3} G5.16{tu 3} F5.4 |
+
+  // --- M17-M24: 移调升华 · 五降号 (mf -> p -> mp -> p, rit.) ---
+  \ks Db \section ("C" "移调升华 · 五降号 (M17-24)")
+  (Bb4 Bb5).8{dy mf} Db5.8 Bb5.8 Db5.8 Bb5.8 Db5.8 (C5 C6).4 |
+  (Bb4 Bb5).8 Eb5.8 Bb5.8 Eb5.8 Bb5.8 D5.8 (Gb4 Gb5).8 (Ab4 Ab5).8 |
+  (Bb4 Bb5).8 Eb5.8 Bb5.8 Eb5.8 Bb5.8 Eb5.8 (C5 C6).8 Eb5.8 |
+  (Db5 Db6).8{dec} Gb5.8{dec} (Gb5 Gb6).4{dec} (Db5 Db6).8{dec beam merge} C6.16{tu 3 dec} Db6.16{tu 3 dec} C6.16{tu 3 dec} (Bb4 Bb5).8{dec} (Ab4 Ab5).8{dec} |
+  (Gb4 Gb5).8{dy p cre} Db5.8{cre} Gb5.8{cre} Db5.8{cre} Gb5.8{cre} Db5.8{cre} Db6.4{cre} |
+  Gb6.4{dy mp dec} Db6.8{dec} C6.8{dec} Bb5.8{dec beam merge} Ab5.16{tu 3 dec} Bb5.16{tu 3 dec} Ab5.16{tu 3 dec} Gb5.8{dec} Db5.8{dec} |
+  Gb5.8{dy p} Db5.8 Gb5.8 Ab5.8 Bb5.8{beam merge} Ab5.16{tu 3} Bb5.16{tu 3} Ab5.16{tu 3} Gb5.8 Db5.8 |
+  Gb5.8 Db5.8 Gb5.8 Db6.8 C6.8{dec beam merge} Bb5.16{tu 3 dec} C6.16{tu 3 dec} Bb5.16{tu 3 dec} Ab5.8{dec txt "rit."} Gb5.8{dec} |
+
+  // --- M25-M26: 静谧尾声 (pp, fermata) ---
+  \section ("D" "尾声 (M25-26)")
+  Gb5.1{dy pp} |
+  Gb5{t}.1{fermata medium} |
+
+  // =========================================================================
+  // 左手 Left Hand (Staff 2 · M1-24 Bass Clef · M25-26 Treble Clef)
+  // =========================================================================
+  \staff {score}
+  \tuning piano
+  \clef F4
+  \ks Eb
+
+  // --- M1-M8 ---
+  Eb4.1{dy p txt "dolce" spd spe} |
+  D4.1{spd spe} |
+  C4.1{spd spe} |
+  Bb3.1{spd spe} |
+  Ab3.1{spd spe} |
+  G3.1{spd spe} |
+  F3.1{dy mp spd spe} |
+  Bb3.1{spd spe} |
+
+  // --- M9-M16 ---
+  Eb3.8{dy p spd} Bb3.8 G4.4{spe} Eb3.8{spd} Bb3.8 F4.4{spe} |
+  D3.8{dy mp spd} Bb3.8 F4.4{spe} D3.8{spd} Bb3.8 Eb4.4{spe} |
+  C3.8{spd} G3.8 Eb4.4 C3.8 G3.8 Eb4.4{spe} |
+  Bb2.8{spd} G3.8 Eb4.4 Bb2.8 G3.8 Eb4.4{spe} |
+  Ab2.8{spd} Eb3.8 C4.8 Eb3.8 Ab2.8 Eb3.8 C4.8 Eb3.8{spe} |
+  G2.8{spd} Eb3.8 Bb3.8 Eb3.8 G2.8 Eb3.8 Bb3.8 Eb3.8{spe} |
+  F2.8{spd} C3.8 Ab3.8 C3.8 F2.8 C3.8 Ab3.8 C3.8{spe} |
+  \db Bb2.8{spd} Ab3.8 Eb4.8 Ab3.8{spe} Bb2.8{spd} Ab3.8 D4.4{spe} |
+
+  // --- M17-M24 (转五降号) ---
+  \ks Db Gb2.8{dy mf spd} Db3.8 Bb3.8 Db3.8 Gb2.8 Db3.8 Ab3.8 Db3.8{spe} |
+  F2.8{spd} Eb3.8 Ab3.8 Eb3.8{spe} Bb2.8{spd} Ab3.8 D4.8 Ab3.8{spe} |
+  Eb2.8{spd} Bb2.8 Gb3.8 Bb2.8 Eb2.8 Bb2.8 Gb3.8 Bb2.8{spe} |
+  Db3.8{spd} Ab3.8 Fb4.8 C4.8{spe} Gb2.8{spd} Db3.8 Bb3.8 Db3.8{spe} |
+  C3.8{dy p spd} Gb3.8 C4.8 Gb3.8 Db4.8 Gb3.8 Eb4.8 Gb3.8{spe} |
+  Bb2.8{dy mp spd} Gb3.8 Db4.8 Gb3.8 Bb2.8 Gb3.8 Db4.8 Gb3.8{spe} |
+  Ab2.8{dy p spd} Gb3.8 C4.8 Eb4.8 Bb4.2{spe} |
+  Db3.8{spd} C4.8 Gb4.2{d spe} |
+
+  // --- M25-M26 (左手切高音谱号 · 尾声) ---
+  \clef G2 Gb3.8{dy pp spd} Db4.8 Bb4.8 Db4.8 Bb4.8 Db4.8 Gb3.4 |
+  Gb3{t}.1{fermata medium spe} |
