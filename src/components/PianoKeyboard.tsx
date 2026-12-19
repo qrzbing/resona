@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Maximize2, Minimize2, X } from 'lucide-react';
+import { Crosshair, Lock, Maximize2, Minimize2, Unlock, Waves, X } from 'lucide-react';
 import type { FollowHandMode } from '../types';
 import { isBlackKey, midiToScientific } from '../engine/musicTheory';
 
@@ -18,9 +18,13 @@ interface PianoKeyboardProps {
   scoreMidiRange: { min: number; max: number } | null;
   keySignature: number;
   autoCenter: boolean;
+  computerKeysEnabled: boolean;
   onToggleAutoCenter: () => void;
   onClose: () => void;
-  onPressKey: (midi: number) => void;
+  onNoteOn: (midi: number, velocity?: number) => void;
+  onNoteOff: (midi: number) => void;
+  onSustainChange: (enabled: boolean) => void;
+  onReleaseAll: () => void;
 }
 
 const DEFAULT_MIN_MIDI = 36; // C2
@@ -28,6 +32,37 @@ const DEFAULT_MAX_MIDI = 96; // C7
 const WHITE_KEY_W = 28;
 const BLACK_KEY_W = 18;
 const STRIKE_DURATION_MS = 280;
+
+// Desktop polyphonic keyboard layout (centered on Middle C4 = 60, avoids Space/Arrow shortcuts)
+const COMPUTER_KEY_TO_MIDI: Record<string, number> = {
+  // Lower octave white keys (C3..B3)
+  KeyZ: 48,
+  KeyX: 50,
+  KeyC: 52,
+  KeyV: 53,
+  KeyB: 55,
+  KeyN: 57,
+  KeyM: 59,
+  // Main octave white keys (C4..E5)
+  KeyA: 60,
+  KeyS: 62,
+  KeyD: 64,
+  KeyF: 65,
+  KeyG: 67,
+  KeyH: 69,
+  KeyJ: 71,
+  KeyK: 72,
+  KeyL: 74,
+  Semicolon: 76,
+  // Main octave black keys (C#4..D#5)
+  KeyW: 61,
+  KeyE: 63,
+  KeyT: 66,
+  KeyY: 68,
+  KeyU: 70,
+  KeyO: 73,
+  KeyP: 75,
+};
 
 interface KeySpec {
   midi: number;
@@ -92,20 +127,84 @@ export function PianoKeyboard({
   scoreMidiRange,
   keySignature,
   autoCenter,
+  computerKeysEnabled,
   onToggleAutoCenter,
   onClose,
-  onPressKey,
+  onNoteOn,
+  onNoteOff,
+  onSustainChange,
+  onReleaseAll,
 }: PianoKeyboardProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [pressedMidi, setPressedMidi] = useState<number | null>(null);
+  const keysRef = useRef<HTMLDivElement | null>(null);
+  const [pressedMidis, setPressedMidis] = useState<number[]>([]);
   const [fitAllMode, setFitAllMode] = useState(false);
+  const [scrollLocked, setScrollLocked] = useState(false);
+  const [sustainOn, setSustainOn] = useState(false);
   const [containerWidth, setContainerWidth] = useState(360);
   const [scrollLeftState, setScrollLeftState] = useState(0);
-  const pressTimerRef = useRef<number | null>(null);
+
+  // Multi-source active key tracking: pointerId -> midi, keyboard code -> midi, midi -> ref count
+  const pointerMidiRef = useRef<Map<number, number>>(new Map());
+  const compKeyMidiRef = useRef<Map<string, number>>(new Map());
+  const midiCountsRef = useRef<Map<number, number>>(new Map());
+
+  const callbacksRef = useRef({ onNoteOn, onNoteOff, onSustainChange, onReleaseAll });
+  callbacksRef.current = { onNoteOn, onNoteOff, onSustainChange, onReleaseAll };
+
+  const isTouchLocked = fitAllMode || scrollLocked;
+
+  const syncPressedState = useCallback(() => {
+    const sorted = Array.from(midiCountsRef.current.keys()).sort((a, b) => a - b);
+    setPressedMidis((prev) => {
+      if (prev.length === sorted.length && prev.every((v, i) => v === sorted[i])) {
+        return prev;
+      }
+      return sorted;
+    });
+  }, []);
+
+  const acquireMidi = useCallback(
+    (midi: number) => {
+      const prev = midiCountsRef.current.get(midi) ?? 0;
+      midiCountsRef.current.set(midi, prev + 1);
+      if (prev === 0) {
+        callbacksRef.current.onNoteOn(midi, 0.78);
+      }
+      syncPressedState();
+    },
+    [syncPressedState],
+  );
+
+  const releaseMidi = useCallback(
+    (midi: number) => {
+      const prev = midiCountsRef.current.get(midi) ?? 0;
+      if (prev <= 1) {
+        midiCountsRef.current.delete(midi);
+        if (prev >= 1) {
+          callbacksRef.current.onNoteOff(midi);
+        }
+      } else {
+        midiCountsRef.current.set(midi, prev - 1);
+      }
+      syncPressedState();
+    },
+    [syncPressedState],
+  );
+
+  const releaseAllInputs = useCallback(() => {
+    pointerMidiRef.current.clear();
+    compKeyMidiRef.current.clear();
+    if (midiCountsRef.current.size > 0) {
+      for (const midi of midiCountsRef.current.keys()) {
+        callbacksRef.current.onNoteOff(midi);
+      }
+      midiCountsRef.current.clear();
+      setPressedMidis([]);
+    }
+  }, []);
 
   // Per-hand, per-voice strike animation tracking: distinguishes fresh Attack (落下) vs Sustain (按住延续).
-  // When Voice 1 re-strikes while Voice 2 keeps holding a whole note, only the newly-entered beatKey's
-  // non-tied notes trigger the strike flash; already-active voice keys stay smoothly held.
   const [rhStrike, setRhStrike] = useState<{ active: boolean; parity: 'a' | 'b'; midis: Set<number> }>({
     active: false,
     parity: 'a',
@@ -181,11 +280,91 @@ export function PianoKeyboard({
 
   useEffect(() => {
     return () => {
-      if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
       if (rhStrikeTimerRef.current) window.clearTimeout(rhStrikeTimerRef.current);
       if (lhStrikeTimerRef.current) window.clearTimeout(lhStrikeTimerRef.current);
+      pointerMidiRef.current.clear();
+      compKeyMidiRef.current.clear();
+      midiCountsRef.current.clear();
+      callbacksRef.current.onReleaseAll();
     };
   }, []);
+
+  // Global safety listeners so lifting a finger outside the keyboard, switching tabs,
+  // or browser touch scroll cancellation never leaves a stuck note.
+  useEffect(() => {
+    const handlePointerEnd = (e: PointerEvent) => {
+      const prevMidi = pointerMidiRef.current.get(e.pointerId);
+      if (prevMidi === undefined) return;
+      pointerMidiRef.current.delete(e.pointerId);
+      if (prevMidi >= 0) {
+        releaseMidi(prevMidi);
+      }
+    };
+
+    const handleBlur = () => {
+      releaseAllInputs();
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) releaseAllInputs();
+    };
+
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    window.addEventListener('blur', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [releaseMidi, releaseAllInputs]);
+
+  // Desktop computer keyboard polyphony (A-L / W-P / Z-M) while virtual keyboard is open
+  useEffect(() => {
+    if (!computerKeysEnabled) {
+      for (const midi of compKeyMidiRef.current.values()) {
+        releaseMidi(midi);
+      }
+      compKeyMidiRef.current.clear();
+      return;
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const midi = COMPUTER_KEY_TO_MIDI[e.code];
+      if (midi === undefined) return;
+      if (compKeyMidiRef.current.has(e.code)) return;
+      e.preventDefault();
+      compKeyMidiRef.current.set(e.code, midi);
+      acquireMidi(midi);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const midi = compKeyMidiRef.current.get(e.code);
+      if (midi === undefined) return;
+      compKeyMidiRef.current.delete(e.code);
+      releaseMidi(midi);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [computerKeysEnabled, acquireMidi, releaseMidi]);
 
   // Observe available viewport width for fit-all overview mode & off-screen detection
   useEffect(() => {
@@ -230,7 +409,6 @@ export function PianoKeyboard({
     return map;
   }, [layout]);
 
-  // All sounding midis per hand (used for viewport centering / edge hints, stable across pre-release lift)
   const rhMidis = useMemo(() => {
     const s = new Set<number>();
     for (const b of rhBeats) for (const m of b.midis) s.add(m);
@@ -243,7 +421,6 @@ export function PianoKeyboard({
     return Array.from(s).sort((a, b) => a - b);
   }, [lhBeats]);
 
-  // Visible pressed keys per hand (excludes voices currently in their brief pre-release lift window)
   const rhSet = useMemo(() => {
     const s = new Set<number>();
     for (const b of rhBeats) {
@@ -259,6 +436,8 @@ export function PianoKeyboard({
     }
     return s;
   }, [lhBeats]);
+
+  const pressedSet = useMemo(() => new Set(pressedMidis), [pressedMidis]);
 
   const scrollToMidis = useCallback(
     (midis: number[], behavior: ScrollBehavior = 'smooth') => {
@@ -288,9 +467,9 @@ export function PianoKeyboard({
     setScrollLeftState(el.scrollLeft);
   }, [keyXMap, fitAllMode, layout.totalWidth]);
 
-  // Smart auto-center: respects followHand AND never centers on empty gap when hands span > screen width
+  // Smart auto-center: respects followHand & never jumps while user is actively holding keys
   useEffect(() => {
-    if (!autoCenter || fitAllMode) return;
+    if (!autoCenter || fitAllMode || scrollLocked || pressedMidis.length > 0) return;
     const el = scrollRef.current;
     if (!el || layout.totalWidth <= el.clientWidth) return;
 
@@ -331,9 +510,19 @@ export function PianoKeyboard({
       const midX = (minX + maxX) / 2;
       el.scrollTo({ left: Math.max(0, midX - el.clientWidth / 2), behavior: 'smooth' });
     }
-  }, [rhMidis, lhMidis, primaryStaffIndex, followHand, autoCenter, fitAllMode, keyXMap, layout.totalWidth]);
+  }, [
+    rhMidis,
+    lhMidis,
+    primaryStaffIndex,
+    followHand,
+    autoCenter,
+    fitAllMode,
+    scrollLocked,
+    pressedMidis.length,
+    keyXMap,
+    layout.totalWidth,
+  ]);
 
-  // Off-screen edge hints when zoomed in and keyboard overflows viewport
   const offscreenHints = useMemo(() => {
     if (fitAllMode || layout.totalWidth <= containerWidth) return { left: null, right: null };
     const viewLeft = scrollLeftState + 8;
@@ -360,11 +549,84 @@ export function PianoKeyboard({
     };
   }, [fitAllMode, scrollLeftState, containerWidth, keyXMap, rhMidis, lhMidis, keySignature]);
 
-  const handleKeyDown = (midi: number) => {
-    onPressKey(midi);
-    setPressedMidi(midi);
-    if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
-    pressTimerRef.current = window.setTimeout(() => setPressedMidi(null), 420);
+  /**
+   * Fast coordinate hit-test for multi-finger glissando when touch-scroll is locked.
+   * Checks black keys (z-index 2, upper ~60% of keyboard height) before white keys.
+   */
+  const hitTestKeyAtClientPoint = useCallback(
+    (clientX: number, clientY: number): number | null => {
+      const el = keysRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      if (x < 0 || x > rect.width || y < -16 || y > rect.height + 24) return null;
+
+      const blackLimitY = rect.height * 0.61;
+      if (y <= blackLimitY) {
+        for (const k of layout.blackKeys) {
+          if (x >= k.left && x <= k.left + k.width) {
+            return k.midi;
+          }
+        }
+      }
+      for (const k of layout.whiteKeys) {
+        if (x >= k.left && x <= k.left + k.width) {
+          return k.midi;
+        }
+      }
+      return null;
+    },
+    [layout],
+  );
+
+  const handleKeyPointerDown = (midi: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    // Only call preventDefault & capture when touch scrolling is locked (or for mouse),
+    // so normal touch mode retains smooth 1-finger horizontal scroll while still allowing
+    // simultaneous multi-finger chord taps.
+    if (isTouchLocked || e.pointerType === 'mouse') {
+      e.preventDefault();
+      try {
+        keysRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer cannot be captured
+      }
+    }
+
+    const existing = pointerMidiRef.current.get(e.pointerId);
+    if (existing !== undefined && existing >= 0) {
+      if (existing === midi) return;
+      releaseMidi(existing);
+    }
+
+    pointerMidiRef.current.set(e.pointerId, midi);
+    acquireMidi(midi);
+  };
+
+  const handleKeysPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isTouchLocked && e.pointerType !== 'mouse') return;
+    const prevMidi = pointerMidiRef.current.get(e.pointerId);
+    if (prevMidi === undefined) return;
+
+    const hitMidi = hitTestKeyAtClientPoint(e.clientX, e.clientY);
+    const nextMidi = hitMidi ?? -1;
+    if (nextMidi === prevMidi) return;
+
+    if (prevMidi >= 0) {
+      releaseMidi(prevMidi);
+    }
+    pointerMidiRef.current.set(e.pointerId, nextMidi);
+    if (nextMidi >= 0) {
+      acquireMidi(nextMidi);
+    }
+  };
+
+  const handleToggleSustain = () => {
+    const next = !sustainOn;
+    setSustainOn(next);
+    onSustainChange(next);
   };
 
   const getKeyClass = (midi: number, base: string) => {
@@ -372,7 +634,7 @@ export function PianoKeyboard({
     const isLh = lhSet.has(midi);
     const isRhStrike = isRh && rhStrike.active && rhStrike.midis.has(midi);
     const isLhStrike = isLh && lhStrike.active && lhStrike.midis.has(midi);
-    const isPressed = pressedMidi === midi;
+    const isPressed = pressedSet.has(midi);
 
     const parts = [base];
     if (isRh && isLh) parts.push('is-both');
@@ -390,6 +652,12 @@ export function PianoKeyboard({
     return parts.join(' ');
   };
 
+  const pressedLabel = useMemo(() => {
+    if (pressedMidis.length === 0) return null;
+    const names = pressedMidis.slice(0, 6).map((m) => midiToScientific(m, keySignature));
+    return pressedMidis.length > 6 ? `${names.join(' ')} +${pressedMidis.length - 6}` : names.join(' ');
+  }, [pressedMidis, keySignature]);
+
   return (
     <section className="piano-drawer" aria-label="虚拟钢琴键位条">
       <div className="piano-header">
@@ -402,11 +670,35 @@ export function PianoKeyboard({
             <i className={`hand-dot lh ${lhStrike.active ? 'is-pulse' : ''}`} />
             左手
           </span>
-          {pressedMidi !== null && (
-            <span className="pressed-pill">{midiToScientific(pressedMidi, keySignature)}</span>
-          )}
+          {pressedLabel && <span className="pressed-pill">{pressedLabel}</span>}
         </div>
         <div className="piano-header-actions">
+          <button
+            type="button"
+            className={`mini-pill ${sustainOn ? 'is-active is-sustain' : ''}`}
+            onClick={handleToggleSustain}
+            aria-pressed={sustainOn}
+            title={sustainOn ? '关闭延音踏板（抬手即收音）' : '开启延音踏板（抬手后继续共鸣）'}
+          >
+            <Waves size={12} />
+            <span>延音</span>
+          </button>
+          {!fitAllMode && (
+            <button
+              type="button"
+              className={`mini-pill ${scrollLocked ? 'is-active' : ''}`}
+              onClick={() => setScrollLocked((v) => !v)}
+              aria-pressed={scrollLocked}
+              title={
+                scrollLocked
+                  ? '已锁定琴键滚动：支持多指和弦与滑音；再次点击恢复滑动'
+                  : '锁定琴键滚动：触屏弹多指和弦或滑音时防止误拖滚动'
+              }
+            >
+              {scrollLocked ? <Lock size={12} /> : <Unlock size={12} />}
+              <span>{scrollLocked ? '已锁滚' : '锁滚'}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`mini-pill ${fitAllMode ? 'is-active' : ''}`}
@@ -414,7 +706,7 @@ export function PianoKeyboard({
             title={fitAllMode ? '切回大键可点按模式' : '全览模式：按本曲音域铺满整屏，双手同屏可见'}
           >
             {fitAllMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-            <span>{fitAllMode ? '全览中' : '双手全览'}</span>
+            <span>{fitAllMode ? '全览中' : '全览'}</span>
           </button>
           {!fitAllMode && (
             <button
@@ -462,20 +754,24 @@ export function PianoKeyboard({
 
         <div
           ref={scrollRef}
-          className={`piano-scroll ${fitAllMode ? 'is-fit-all' : ''}`}
+          className={`piano-scroll ${fitAllMode ? 'is-fit-all' : ''} ${isTouchLocked ? 'is-touch-locked' : ''}`}
           onScroll={(e) => setScrollLeftState(e.currentTarget.scrollLeft)}
         >
-          <div className="piano-keys" style={{ width: `${layout.totalWidth}px` }}>
+          <div
+            ref={keysRef}
+            className={`piano-keys ${isTouchLocked ? 'is-touch-locked' : ''}`}
+            style={{ width: `${layout.totalWidth}px` }}
+            onPointerMove={handleKeysPointerMove}
+            onContextMenu={(e) => e.preventDefault()}
+          >
             {layout.whiteKeys.map((k) => (
               <button
                 key={k.midi}
                 type="button"
+                data-midi={k.midi}
                 className={getKeyClass(k.midi, 'pkey-white')}
                 style={{ left: `${k.left}px`, width: `${k.width}px` }}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  handleKeyDown(k.midi);
-                }}
+                onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
                 aria-label={midiToScientific(k.midi, keySignature)}
               >
                 {k.anchorLabel && (
@@ -489,12 +785,10 @@ export function PianoKeyboard({
               <button
                 key={k.midi}
                 type="button"
+                data-midi={k.midi}
                 className={getKeyClass(k.midi, 'pkey-black')}
                 style={{ left: `${k.left}px`, width: `${k.width}px` }}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  handleKeyDown(k.midi);
-                }}
+                onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
                 aria-label={midiToScientific(k.midi, keySignature)}
               />
             ))}

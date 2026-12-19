@@ -49,6 +49,7 @@ import {
   type ParsedImportCandidate,
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
+import { LivePianoEngine } from './engine/livePianoAudio';
 import { TopBar } from './components/TopBar';
 import { ScorePane, type ScorePaneHandle } from './components/ScorePane';
 import { SyncBar } from './components/SyncBar';
@@ -203,6 +204,7 @@ export function App() {
   const volumeToastTimerRef = useRef<number | null>(null);
 
   const scoreRef = useRef<ScorePaneHandle | null>(null);
+  const livePianoRef = useRef<LivePianoEngine | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const activeScoreRef = useRef<ScoreRecord | null>(null);
 
@@ -274,6 +276,96 @@ export function App() {
   }, []);
 
   const activeSoundFontId = prefs.activeSoundFontId || BUILTIN_SOUNDFONT_ID;
+  const showKeyboard = prefs.keyboardVisible && editorMode === 'read';
+
+  const getLivePiano = useCallback((): LivePianoEngine => {
+    if (!livePianoRef.current) {
+      livePianoRef.current = new LivePianoEngine();
+    }
+    return livePianoRef.current;
+  }, []);
+
+  // Keep live polyphonic piano engine volume synced with user masterVolume
+  useEffect(() => {
+    livePianoRef.current?.setVolume(prefs.masterVolume ?? 1);
+  }, [prefs.masterVolume]);
+
+  // Lazily warm live polyphonic piano engine with the active SoundFont ONLY while
+  // the virtual keyboard is open, and release decoded PCM buffers when it closes.
+  useEffect(() => {
+    if (!showKeyboard) {
+      livePianoRef.current?.unload();
+      return;
+    }
+    if (!prefsLoaded) return;
+
+    let cancelled = false;
+    const engine = getLivePiano();
+    engine.setVolume(prefs.masterVolume ?? 1);
+
+    const loadActiveBank = async () => {
+      const targetId = activeSoundFontId || BUILTIN_SOUNDFONT_ID;
+      if (engine.loadedSoundFontId === targetId && engine.isBankReady) return;
+
+      const loadBuiltin = async () => {
+        const baseUrl = import.meta.env.BASE_URL || './';
+        const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+        const resp = await fetch(`${normalizedBase}soundfont/sonivox.sf2`);
+        if (!resp.ok || cancelled) return;
+        const buf = await resp.arrayBuffer();
+        if (cancelled) return;
+        await engine.loadSoundFont(BUILTIN_SOUNDFONT_ID, new Uint8Array(buf), false);
+      };
+
+      try {
+        if (targetId === BUILTIN_SOUNDFONT_ID) {
+          await loadBuiltin();
+          return;
+        }
+        const data = await getSoundFontData(targetId);
+        if (cancelled) return;
+        if (data) {
+          await engine.loadSoundFont(targetId, new Uint8Array(data), false);
+        } else {
+          await loadBuiltin();
+        }
+      } catch (err) {
+        console.warn('[App] Live piano bank load failed:', err);
+      }
+    };
+
+    void loadActiveBank();
+    return () => {
+      cancelled = true;
+    };
+  }, [showKeyboard, prefsLoaded, activeSoundFontId, soundFontMetas, getLivePiano, prefs.masterVolume]);
+
+  const handleLiveNoteOn = useCallback(
+    (midi: number, velocity = 0.78) => {
+      scoreRef.current?.remindIosAudio();
+      const engine = getLivePiano();
+      engine.unlock();
+      engine.noteOn(midi, velocity);
+    },
+    [getLivePiano],
+  );
+
+  const handleLiveNoteOff = useCallback((midi: number) => {
+    livePianoRef.current?.noteOff(midi);
+  }, []);
+
+  const handleLiveSustainChange = useCallback(
+    (enabled: boolean) => {
+      const engine = getLivePiano();
+      engine.unlock();
+      engine.setSustain(enabled);
+    },
+    [getLivePiano],
+  );
+
+  const handleLiveReleaseAll = useCallback(() => {
+    livePianoRef.current?.releaseAll();
+  }, []);
 
   const activeSoundFontName = useMemo(() => {
     if (activeSoundFontId === BUILTIN_SOUNDFONT_ID) return BUILTIN_SOUNDFONT.shortName;
@@ -332,11 +424,13 @@ export function App() {
     };
   }, [playerReady, prefsLoaded, prefs.activeSoundFontId, updatePrefs]);
 
-  // Cancel any in-flight soundfont download & toast timer on unmount
+  // Cancel any in-flight soundfont download, toast timer & live piano audio on unmount
   useEffect(() => {
     return () => {
       sfDownloadAbortRef.current?.abort();
       if (sfBannerTimerRef.current) window.clearTimeout(sfBannerTimerRef.current);
+      livePianoRef.current?.dispose();
+      livePianoRef.current = null;
     };
   }, []);
 
@@ -1203,7 +1297,6 @@ export function App() {
 
   // In edit mode, automatically collapse keyboard, force editor open, and compact score preview to ~36%
   const effectiveScoreFraction = editorMode === 'edit' ? 0.36 : prefs.splitRatio;
-  const showKeyboard = prefs.keyboardVisible && editorMode === 'read';
   const showEditor = prefs.editorVisible || editorMode === 'edit';
 
   const rootStyle = viewportHeight ? { height: `${viewportHeight}px` } : undefined;
@@ -1445,11 +1538,15 @@ export function App() {
           scoreMidiRange={scoreMidiRange}
           keySignature={currentKeySig}
           autoCenter={prefs.keyboardAutoCenter}
+          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen}
           onToggleAutoCenter={() =>
             updatePrefs({ keyboardAutoCenter: !prefs.keyboardAutoCenter })
           }
           onClose={() => updatePrefs({ keyboardVisible: false })}
-          onPressKey={(midi) => scoreRef.current?.auditionPitches([midi], 560)}
+          onNoteOn={handleLiveNoteOn}
+          onNoteOff={handleLiveNoteOff}
+          onSustainChange={handleLiveSustainChange}
+          onReleaseAll={handleLiveReleaseAll}
         />
       )}
 

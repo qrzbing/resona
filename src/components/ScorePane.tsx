@@ -35,6 +35,7 @@ export interface ScorePaneHandle {
   auditionPiano: () => void;
   loadSoundFont: (bytes: Uint8Array | null) => Promise<void>;
   unlockAudio: () => void;
+  remindIosAudio: () => void;
 }
 
 interface ScorePaneProps {
@@ -663,6 +664,9 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       },
       unlockAudio() {
         unlockAudioOutput(apiRef.current);
+      },
+      remindIosAudio() {
+        maybeShowIosHint();
       },
     }),
     [maybeShowIosHint],
