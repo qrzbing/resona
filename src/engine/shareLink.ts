@@ -181,7 +181,7 @@ export function findMatchingPreset(
 }
 
 export function getShareBaseUrl(): string {
-  if (typeof window === 'undefined') return 'https://piano.honkai.today/';
+  if (typeof window === 'undefined') return 'https://resona.honkai.today/';
   return `${window.location.origin}${window.location.pathname}`;
 }
 

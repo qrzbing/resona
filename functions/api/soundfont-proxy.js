@@ -25,13 +25,16 @@ export async function onRequest(context) {
     });
   }
 
-  // From Cloudflare's global edge, prefer the official upstream (last item in mirrorUrls)
-  // first for highest reliability & zero third-party rate limits, then fall back to mirrors.
+  // From Cloudflare's global edge, prefer dedicated CDN asset first if present,
+  // then official upstream (last item in mirrorUrls) before third-party mirrors.
   const rawList =
     Array.isArray(entry.mirrorUrls) && entry.mirrorUrls.length > 0
       ? entry.mirrorUrls
       : [entry.downloadUrl];
-  const urls = [...rawList].reverse();
+  const reversed = [...rawList].reverse();
+  const urls = entry.cdnUrl
+    ? [entry.cdnUrl, ...reversed.filter((u) => u !== entry.cdnUrl)]
+    : reversed;
 
   let lastStatus = 502;
   for (const targetUrl of urls) {

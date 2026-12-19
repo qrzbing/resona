@@ -6,7 +6,7 @@
 
 [English](./README.md) | 简体中文
 
-[![在线体验](https://img.shields.io/badge/在线体验-piano.honkai.today-2563eb?style=flat-square)](https://piano.honkai.today/)
+[![在线体验](https://img.shields.io/badge/在线体验-resona.honkai.today-2563eb?style=flat-square)](https://resona.honkai.today/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](./LICENSE)
 [![React](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -23,7 +23,7 @@
 
 ## 在线体验
 
-直接访问 **[https://piano.honkai.today/](https://piano.honkai.today/)**（支持安装到桌面/手机主屏幕离线使用，HTTPS 环境下可 USB 直连电钢琴）。
+直接访问 **[https://resona.honkai.today/](https://resona.honkai.today/)**（支持安装到桌面/手机主屏幕离线使用，HTTPS 环境下可 USB 直连电钢琴）。
 
 ---
 
@@ -119,7 +119,7 @@ cd resona
 npm install
 ```
 
-> **关于字体与音源资源**：`@coderline/alphatab-vite` 插件在 `dev` 和 `build` 时会自动从 `@coderline/alphatab` 引入 Bravura 乐谱字体与默认 `sonivox.sf2`，无需手动配置。如需为推荐的 MuseScore 3 纯钢琴音源启用本站同源极速分发，可将精简后的 `musescore-piano.sf3` 放入 `public/soundfont/musescore-piano.sf3`；未放置时会自动通过 `/api/soundfont-proxy` 与公共镜像下载。
+> **关于字体与音源资源**：`@coderline/alphatab-vite` 插件在 `dev` 和 `build` 时会自动从 `@coderline/alphatab` 引入 Bravura 乐谱字体与默认 `sonivox.sf2`，无需手动配置。推荐的精简版 `musescore-piano.sf3`（14.4 MB，MIT 协议）默认通过 Cloudflare R2 CDN 分发（见 `src/data/soundfontCatalog.json` 中的 `cdnUrl`），并支持自动回退至 `/api/soundfont-proxy` 与上游镜像。
 
 ### 2. 本地开发、类型检查与构建
 

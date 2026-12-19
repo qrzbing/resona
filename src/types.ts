@@ -30,6 +30,7 @@ export interface SoundFontCatalogItem {
   recommended?: boolean;
   description: string;
   downloadUrl: string;
+  cdnUrl?: string;
   sameOriginAsset?: string;
   mirrorUrls?: string[];
   corsMirrorUrls?: string[];

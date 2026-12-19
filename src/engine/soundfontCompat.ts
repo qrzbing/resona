@@ -334,9 +334,9 @@ export interface DownloadProgress {
 
 /**
  * Downloads a curated catalog SoundFont with streaming progress and AbortSignal support.
- * Uses same-origin CDN asset first when available (e.g. pruned MuseScore 3 Grand Piano SF3),
- * then the same-origin whitelisted proxy (which tries mainland-China mirrors first and handles
- * CORS), and finally ordered CORS-enabled mirrors on static-only hosts.
+ * Uses direct CORS CDN asset (e.g. Cloudflare R2 pruned MuseScore 3 Grand Piano SF3) or
+ * same-origin asset first when available, then the same-origin whitelisted proxy (which tries
+ * mainland-China mirrors first and handles CORS), and finally ordered CORS-enabled mirrors.
  */
 export async function downloadCatalogSoundFont(
   item: SoundFontCatalogItem,
@@ -357,7 +357,21 @@ export async function downloadCatalogSoundFont(
   let resp: Response | null = null;
   let lastStatus = 0;
 
-  if (item.sameOriginAsset) {
+  if (item.cdnUrl) {
+    try {
+      const cdnResp = await fetch(item.cdnUrl, { signal });
+      const ct = cdnResp.headers.get('content-type') || '';
+      if (cdnResp.ok && !ct.includes('text/html')) {
+        resp = cdnResp;
+      } else {
+        lastStatus = cdnResp.status;
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+    }
+  }
+
+  if (!resp && item.sameOriginAsset) {
     try {
       const assetResp = await fetch(`${normalizedBase}${item.sameOriginAsset}`, { signal });
       const ct = assetResp.headers.get('content-type') || '';

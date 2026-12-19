@@ -10,13 +10,17 @@
     "style": "默认推荐 · 还原 MuseScore 3",
     "recommended": true,
     "description": "从 MuseScore 3.3.0 官方音源零损提取的纯大三角钢琴（保留完整三层力度立体声采样，体积缩减 62%），与原谱视频听感一致。",
-    "sameOriginAsset": "soundfont/musescore-piano.sf3",
-    "downloadUrl": "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3",
+    "cdnUrl": "https://cdn20.honkai.today/resona/soundfont/musescore-piano.sf3",
+    "downloadUrl": "https://cdn20.honkai.today/resona/soundfont/musescore-piano.sf3",
     "mirrorUrls": [
+      "https://cdn20.honkai.today/resona/soundfont/musescore-piano.sf3",
       "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3"
     ],
-    "sourceLabel": "本站 CDN 极速分发",
-    "directCors": false
+    "corsMirrorUrls": [
+      "https://cdn20.honkai.today/resona/soundfont/musescore-piano.sf3"
+    ],
+    "sourceLabel": "Cloudflare R2 CDN 极速分发",
+    "directCors": true
   },
   {
     "id": "ms-basic",

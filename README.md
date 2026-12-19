@@ -6,7 +6,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-piano.honkai.today-2563eb?style=flat-square)](https://piano.honkai.today/)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-resona.honkai.today-2563eb?style=flat-square)](https://resona.honkai.today/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](./LICENSE)
 [![React](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -23,7 +23,7 @@ A mobile-first, local-first PWA for reading grand-staff scores, editing `alphaTe
 
 ## Live Demo
 
-Try it online at **[https://piano.honkai.today/](https://piano.honkai.today/)** (installable as an offline PWA with direct USB Web MIDI support over HTTPS).
+Try it online at **[https://resona.honkai.today/](https://resona.honkai.today/)** (installable as an offline PWA with direct USB Web MIDI support over HTTPS).
 
 ---
 
@@ -119,7 +119,7 @@ cd resona
 npm install
 ```
 
-> **Note on Fonts & SoundFonts**: `@coderline/alphatab-vite` automatically provisions Bravura SMuFL music fonts and the default `sonivox.sf2` during `dev` and `build`. Optionally, you may place a pruned `musescore-piano.sf3` at `public/soundfont/musescore-piano.sf3` for zero-latency same-origin loading; if absent, Resona seamlessly falls back to `/api/soundfont-proxy` and public mirrors.
+> **Note on Fonts & SoundFonts**: `@coderline/alphatab-vite` automatically provisions Bravura SMuFL music fonts and the default `sonivox.sf2` during `dev` and `build`. The recommended pruned `musescore-piano.sf3` (14.4 MB, MIT) is served directly from Cloudflare R2 CDN (`cdnUrl` in `src/data/soundfontCatalog.json`), with automatic fallback to `/api/soundfont-proxy` and official mirrors.
 
 ### 2. Develop, Typecheck & Build
 

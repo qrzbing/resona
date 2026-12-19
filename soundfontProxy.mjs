@@ -223,10 +223,13 @@ export function handleSoundFontProxy(req, res) {
     return;
   }
 
-  const urls =
+  const rawUrls =
     Array.isArray(entry.mirrorUrls) && entry.mirrorUrls.length > 0
       ? entry.mirrorUrls
       : [entry.downloadUrl];
+  const urls = entry.cdnUrl
+    ? [entry.cdnUrl, ...rawUrls.filter((u) => u !== entry.cdnUrl)]
+    : rawUrls;
 
   const controller = new AbortController();
   const method = req.method === 'HEAD' ? 'HEAD' : 'GET';
