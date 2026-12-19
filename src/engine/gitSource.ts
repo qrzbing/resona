@@ -21,6 +21,36 @@ const SCORE_FILE_RE = /\.(atex|alphatex)$/i;
 const MAX_SCORE_BYTES = 2 * 1024 * 1024;
 const MAX_GITEA_TREE_PAGES = 12;
 
+export const DEFAULT_OFFICIAL_GIT_SOURCE_ID = 'builtin-resona-collections';
+
+export function createDefaultOfficialGitSource(): GitSourceConfig {
+  return {
+    id: DEFAULT_OFFICIAL_GIT_SOURCE_ID,
+    name: 'Resona 官方公版曲库',
+    provider: 'github',
+    origin: 'https://github.com',
+    owner: 'qrzbing',
+    repo: 'resona-collections',
+    branch: 'master',
+    subPath: '',
+    useChinaMirror: true,
+    entries: [],
+  };
+}
+
+export function isSameGitRepo(
+  a: Pick<GitSourceConfig, 'provider' | 'origin' | 'owner' | 'repo' | 'subPath'>,
+  b: Pick<GitSourceConfig, 'provider' | 'origin' | 'owner' | 'repo' | 'subPath'>,
+): boolean {
+  return (
+    a.provider === b.provider &&
+    a.origin.toLowerCase() === b.origin.toLowerCase() &&
+    a.owner.toLowerCase() === b.owner.toLowerCase() &&
+    a.repo.toLowerCase() === b.repo.toLowerCase() &&
+    (a.subPath || '').toLowerCase() === (b.subPath || '').toLowerCase()
+  );
+}
+
 function safeDecodeSegment(seg: string): string {
   try {
     return decodeURIComponent(seg);

@@ -49,7 +49,9 @@ import {
 import { copyTextToClipboard, extractShareToken } from '../engine/shareLink';
 import {
   buildGiteaCorsSnippet,
+  createDefaultOfficialGitSource,
   formatGitSourceUrl,
+  isSameGitRepo,
   parseGitSourceUrl,
 } from '../engine/gitSource';
 import {
@@ -111,6 +113,7 @@ interface LibraryDrawerProps {
     totalAtexInRepo: number;
     truncated: boolean;
   }>;
+  onRestoreOfficialGitSource: () => Promise<string>;
   onDeleteGitSource: (sourceId: string, removeCachedScores: boolean) => Promise<void>;
   onOpenRemoteScore: (
     source: GitSourceConfig,
@@ -187,6 +190,7 @@ export function LibraryDrawer({
   onRestoreBackup,
   onSaveGitSource,
   onSyncGitSource,
+  onRestoreOfficialGitSource,
   onDeleteGitSource,
   onOpenRemoteScore,
   onBatchCacheGitSource,
@@ -233,6 +237,8 @@ export function LibraryDrawer({
   const scoreFileInputRef = useRef<HTMLInputElement | null>(null);
   const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const autoSyncedGitIdsRef = useRef<Set<string>>(new Set());
+  const [restoringOfficialGit, setRestoringOfficialGit] = useState(false);
   const prevOpenRef = useRef(false);
 
   const supportsLocalDirPicker = useMemo(() => isLocalDirPickerSupported(), []);
@@ -391,6 +397,24 @@ export function LibraryDrawer({
     () => gitSources.find((g) => g.id === selectedSourceId) ?? gitSources[0] ?? null,
     [gitSources, selectedSourceId],
   );
+
+  const hasOfficialGitSource = useMemo(() => {
+    const official = createDefaultOfficialGitSource();
+    return gitSources.some((g) => g.id === official.id || isSameGitRepo(g, official));
+  }, [gitSources]);
+
+  // Lazy first-time sync: when user opens the Git tab and views a seeded source that
+  // hasn't fetched its index yet, sync automatically once without hitting GitHub on landing.
+  useEffect(() => {
+    if (!open || tab !== 'git' || gitFormOpen || !activeSource) return;
+    if (activeSource.lastSyncedAt || activeSource.entries.length > 0) return;
+    if (gitSyncingSourceId) return;
+    if (autoSyncedGitIdsRef.current.has(activeSource.id)) return;
+    autoSyncedGitIdsRef.current.add(activeSource.id);
+    void onSyncGitSource(activeSource.id).catch((err) => {
+      setErrorMsg(err instanceof Error ? err.message : '首次同步曲库目录失败');
+    });
+  }, [open, tab, gitFormOpen, activeSource, gitSyncingSourceId, onSyncGitSource]);
 
   // Map cached ScoreRecords for the currently selected Git source by repo-relative path
   const cachedByPath = useMemo(() => {
@@ -1691,6 +1715,36 @@ export function LibraryDrawer({
                             : '连接并索引曲库'}
                       </span>
                     </button>
+                    {!hasOfficialGitSource && !editingSourceId && (
+                      <button
+                        type="button"
+                        className="ghost-btn-sm"
+                        disabled={gitFormSubmitting || restoringOfficialGit}
+                        onClick={() => {
+                          clearFeedback();
+                          setRestoringOfficialGit(true);
+                          void onRestoreOfficialGitSource()
+                            .then((id) => {
+                              setSelectedSourceId(id);
+                              setSelectedFolder(ALL_FOLDERS_KEY);
+                              setGitFormOpen(false);
+                              setStatusMsg('已恢复并同步「Resona 官方公版曲库」');
+                            })
+                            .catch((err) => {
+                              setErrorMsg(err instanceof Error ? err.message : '恢复官方曲库失败');
+                            })
+                            .finally(() => setRestoringOfficialGit(false));
+                        }}
+                        title="重新添加并同步官方公版曲库 qrzbing/resona-collections"
+                      >
+                        {restoringOfficialGit ? (
+                          <Loader2 size={14} className="sf-spin" />
+                        ) : (
+                          <RotateCcw size={14} />
+                        )}
+                        <span>恢复官方曲库</span>
+                      </button>
+                    )}
                     {gitSources.length > 0 && (
                       <button
                         type="button"

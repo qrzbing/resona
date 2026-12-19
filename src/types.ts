@@ -139,6 +139,7 @@ export interface UserPrefs {
   tempoRate: number; // 0.5 - 1.25
   activeSoundFontId?: string;
   autoSoundFontDeclined?: boolean;
+  defaultGitSourceSeeded?: boolean;
   iosMuteHintDismissed?: boolean;
   countInEnabled?: boolean;
   metronomeEnabled?: boolean;

@@ -88,7 +88,13 @@ import {
   type ParsedImportCandidate,
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
-import { fetchGitRawScore, syncGitSourceIndex } from './engine/gitSource';
+import {
+  DEFAULT_OFFICIAL_GIT_SOURCE_ID,
+  createDefaultOfficialGitSource,
+  fetchGitRawScore,
+  isSameGitRepo,
+  syncGitSourceIndex,
+} from './engine/gitSource';
 import {
   ensureDirectoryPermission,
   pickLocalDirectory,
@@ -416,10 +422,25 @@ export function App() {
     ])
       .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas, savedGitSources, savedLocalDirs]) => {
         if (cancelled) return;
+        let resolvedPrefs = dbPrefs;
+        let resolvedGitSources = savedGitSources;
+        if (!dbPrefs.defaultGitSourceSeeded) {
+          const official = createDefaultOfficialGitSource();
+          const alreadyHasOfficial = savedGitSources.some(
+            (s) => s.id === DEFAULT_OFFICIAL_GIT_SOURCE_ID || isSameGitRepo(s, official),
+          );
+          if (!alreadyHasOfficial) {
+            resolvedGitSources = [...savedGitSources, official];
+            void saveGitSources(resolvedGitSources);
+          }
+          resolvedPrefs = { ...dbPrefs, defaultGitSourceSeeded: true };
+          void savePrefs(resolvedPrefs);
+        }
         setScores(dbScores);
-        setPrefs(dbPrefs);
+        setPrefs(resolvedPrefs);
         setSoundFontMetas(sfMetas);
-        setGitSources(savedGitSources);
+        gitSourcesRef.current = resolvedGitSources;
+        setGitSources(resolvedGitSources);
         setLocalDirSources(savedLocalDirs);
         setPrefsLoaded(true);
 
@@ -2458,6 +2479,22 @@ export function App() {
     [persistGitSources],
   );
 
+  const handleRestoreOfficialGitSource = useCallback(async (): Promise<string> => {
+    const official = createDefaultOfficialGitSource();
+    const existing = gitSourcesRef.current.find(
+      (s) => s.id === DEFAULT_OFFICIAL_GIT_SOURCE_ID || isSameGitRepo(s, official),
+    );
+    if (existing) {
+      await handleSyncGitSource(existing.id);
+      return existing.id;
+    }
+    const nextSources = [official, ...gitSourcesRef.current];
+    await persistGitSources(nextSources);
+    updatePrefs({ defaultGitSourceSeeded: true });
+    await handleSyncGitSource(official.id);
+    return official.id;
+  }, [handleSyncGitSource, persistGitSources, updatePrefs]);
+
   const handleDeleteGitSource = useCallback(
     async (sourceId: string, removeCachedScores: boolean) => {
       if (gitBatchCache?.sourceId === sourceId) {
@@ -4013,6 +4050,7 @@ export function App() {
         onRestoreBackup={handleRestoreBackup}
         onSaveGitSource={handleSaveGitSource}
         onSyncGitSource={handleSyncGitSource}
+        onRestoreOfficialGitSource={handleRestoreOfficialGitSource}
         onDeleteGitSource={handleDeleteGitSource}
         onOpenRemoteScore={handleOpenRemoteScore}
         onBatchCacheGitSource={handleBatchCacheGitSource}
