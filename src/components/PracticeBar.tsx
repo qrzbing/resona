@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   Code2,
   Gauge,
+  Headphones,
+  Layers,
   Pause,
   Piano,
   Play,
@@ -14,12 +16,16 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { LoopRange, WaitHandMode } from '../types';
+import type { LoopRange, ScoreTrackInfo, TrackMixState, WaitHandMode } from '../types';
+import { getEffectiveTrackMix } from '../engine/handAudio';
 
 interface PracticeBarProps {
   isPlaying: boolean;
   isReady: boolean;
-  isTwoHandPiano: boolean;
+  tracks: ScoreTrackInfo[];
+  activeTrackIndex: number;
+  trackMixes: Record<number, TrackMixState>;
+  isTwoHandPiano: boolean; // whether active track has 2+ staves (RH + LH)
   tempoRate: number;
   countInEnabled: boolean;
   metronomeEnabled: boolean;
@@ -28,8 +34,6 @@ interface PracticeBarProps {
   effectiveWaitHand: 'rh' | 'lh' | 'both';
   waitWaiting: boolean;
   waitPlanSummary: string;
-  muteRh: boolean;
-  muteLh: boolean;
   loopRange: LoopRange | null;
   currentBarIndex: number;
   totalBars: number;
@@ -44,9 +48,12 @@ interface PracticeBarProps {
   onToggleMetronome: () => void;
   onToggleWaitMode: () => void;
   onWaitHandModeChange: (mode: WaitHandMode) => void;
-  onToggleMuteRh: () => void;
-  onToggleMuteLh: () => void;
-  onResetHandMutes: () => void;
+  onSelectActiveTrack: (trackIndex: number) => void;
+  onToggleTrackMute: (trackIndex: number) => void;
+  onSoloTrack: (trackIndex: number) => void;
+  onTrackVolumeChange: (trackIndex: number, volume: number) => void;
+  onToggleTrackHandMute: (trackIndex: number, hand: 'rh' | 'lh') => void;
+  onResetAllMixes: () => void;
   onLoopRangeChange: (range: LoopRange | null) => void;
   onToggleEditor: () => void;
   onToggleKeyboard: () => void;
@@ -63,6 +70,9 @@ const WAIT_HAND_OPTIONS: Array<{ value: WaitHandMode; label: string }> = [
 export function PracticeBar({
   isPlaying,
   isReady,
+  tracks,
+  activeTrackIndex,
+  trackMixes,
   isTwoHandPiano,
   tempoRate,
   countInEnabled,
@@ -72,8 +82,6 @@ export function PracticeBar({
   effectiveWaitHand,
   waitWaiting,
   waitPlanSummary,
-  muteRh,
-  muteLh,
   loopRange,
   currentBarIndex,
   totalBars,
@@ -88,9 +96,12 @@ export function PracticeBar({
   onToggleMetronome,
   onToggleWaitMode,
   onWaitHandModeChange,
-  onToggleMuteRh,
-  onToggleMuteLh,
-  onResetHandMutes,
+  onSelectActiveTrack,
+  onToggleTrackMute,
+  onSoloTrack,
+  onTrackVolumeChange,
+  onToggleTrackHandMute,
+  onResetAllMixes,
   onLoopRangeChange,
   onToggleEditor,
   onToggleKeyboard,
@@ -98,6 +109,11 @@ export function PracticeBar({
   const [popover, setPopover] = useState<'none' | 'tempo' | 'practice'>('none');
 
   const maxBar = Math.max(0, totalBars - 1);
+  const isMultiTrack = tracks.length > 1;
+  const activeTrack = tracks[activeTrackIndex] ?? tracks[0] ?? null;
+  const activeMix = getEffectiveTrackMix(trackMixes, activeTrackIndex);
+  const muteRh = activeMix.muted || activeMix.muteRh;
+  const muteLh = activeMix.muted || activeMix.muteLh;
 
   const setLoopStart = (barIdx: number) => {
     const startBar = Math.max(0, Math.min(barIdx, maxBar));
@@ -113,18 +129,46 @@ export function PracticeBar({
     onLoopRangeChange({ startBar, endBar });
   };
 
-  // Compact dynamic status label & tone for the unified "分手与等待" pill
-  let practicePillLabel = isTwoHandPiano ? '双手' : '等待';
+  // Multi-track mix status inspection
+  const trackStatuses = tracks.map((t) => {
+    const m = getEffectiveTrackMix(trackMixes, t.index);
+    const allMuted = m.muted || (t.isTwoHandPiano && m.muteRh && m.muteLh);
+    const partialMuted = !allMuted && t.isTwoHandPiano && (m.muteRh || m.muteLh);
+    const modified = allMuted || partialMuted || Math.abs(m.volume - 1) > 0.01;
+    return { track: t, mix: m, allMuted, partialMuted, modified };
+  });
+  const audibleTracks = trackStatuses.filter((s) => !s.allMuted);
+  const hasAnyMixChange = trackStatuses.some((s) => s.modified);
+
+  // Compact dynamic status label & tone for the unified "声部与等待" pill
+  let practicePillLabel = isMultiTrack ? `${tracks.length}声部` : isTwoHandPiano ? '双手' : '等待';
   let practicePillTone = '';
   if (waitModeEnabled) {
-    practicePillLabel = !isTwoHandPiano
-      ? '等待'
-      : effectiveWaitHand === 'rh'
-        ? '等待·右'
-        : effectiveWaitHand === 'lh'
-          ? '等待·左'
-          : '等待·双';
+    if (isMultiTrack) {
+      const short = activeTrack?.shortName || `P${activeTrackIndex + 1}`;
+      practicePillLabel = `等待·${short}`;
+    } else {
+      practicePillLabel = !isTwoHandPiano
+        ? '等待'
+        : effectiveWaitHand === 'rh'
+          ? '等待·右'
+          : effectiveWaitHand === 'lh'
+            ? '等待·左'
+            : '等待·双';
+    }
     practicePillTone = 'is-wait-enabled';
+  } else if (isMultiTrack) {
+    if (audibleTracks.length === 0) {
+      practicePillLabel = '全静音';
+      practicePillTone = 'is-hands-muted';
+    } else if (audibleTracks.length === 1) {
+      const only = audibleTracks[0];
+      practicePillLabel = `仅 ${only.track.shortName}`;
+      practicePillTone = 'is-rh-only';
+    } else if (hasAnyMixChange) {
+      practicePillLabel = '混音中';
+      practicePillTone = 'is-lh-only';
+    }
   } else if (isTwoHandPiano) {
     if (muteRh && muteLh) {
       practicePillLabel = '静音';
@@ -263,49 +307,164 @@ export function PracticeBar({
         </div>
       )}
 
-      {/* Unified Popover 2: Hands Mute + Interactive Wait Mode */}
+      {/* Unified Popover 2: Multi-Track Mixer / Dual-Hand Mute + Interactive Wait Mode */}
       {popover === 'practice' && (
-        <div className="bar-popover">
+        <div className={`bar-popover ${isMultiTrack ? 'is-mixer-popover' : ''}`}>
           <div className="popover-head">
-            <span>{isTwoHandPiano ? '分手声部与等待模式' : '互动等待模式（Wait Mode）'}</span>
+            <span>
+              {isMultiTrack
+                ? '多声部混音与等待模式'
+                : isTwoHandPiano
+                  ? '分手声部与等待模式'
+                  : '互动等待模式（Wait Mode）'}
+            </span>
             <button type="button" className="icon-btn-xs" onClick={() => setPopover('none')}>
               <X size={15} />
             </button>
           </div>
 
-          {isTwoHandPiano && (
+          {isMultiTrack ? (
             <>
-              <div className="hand-popover-grid">
-                <button
-                  type="button"
-                  className={`hand-toggle-card rh ${muteRh ? 'is-muted' : ''}`}
-                  onClick={onToggleMuteRh}
-                  aria-pressed={!muteRh}
-                >
-                  {muteRh ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                  <span>{muteRh ? '右手：静音' : '右手：发声'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`hand-toggle-card lh ${muteLh ? 'is-muted' : ''}`}
-                  onClick={onToggleMuteLh}
-                  aria-pressed={!muteLh}
-                >
-                  {muteLh ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                  <span>{muteLh ? '左手：静音' : '左手：发声'}</span>
-                </button>
-                {(muteRh || muteLh) && (
+              <div className="track-mixer-list">
+                {trackStatuses.map(({ track, mix, allMuted }) => {
+                  const isFocused = track.index === activeTrackIndex;
+                  const isSoloed =
+                    !allMuted && audibleTracks.length === 1 && audibleTracks[0].track.index === track.index;
+                  const rhMuted = mix.muted || mix.muteRh;
+                  const lhMuted = mix.muted || mix.muteLh;
+                  return (
+                    <div
+                      key={track.index}
+                      className={`track-mixer-row ${isFocused ? 'is-focused' : ''} ${
+                        allMuted ? 'is-muted' : ''
+                      }`}
+                    >
+                      <div className="track-mixer-top">
+                        <button
+                          type="button"
+                          className="track-mixer-title-btn"
+                          onClick={() => onSelectActiveTrack(track.index)}
+                          title={`将「${track.name}」设为琴键与等待模式焦点`}
+                        >
+                          <span className="track-mixer-name">{track.name}</span>
+                          {isFocused && <span className="track-mixer-focus-tag">当前焦点</span>}
+                        </button>
+                        <div className="track-mixer-btns">
+                          <button
+                            type="button"
+                            className={`mixer-mini-btn ${allMuted ? 'is-muted' : 'is-on'}`}
+                            onClick={() => onToggleTrackMute(track.index)}
+                            aria-pressed={!allMuted}
+                            title={allMuted ? `开启「${track.name}」发声` : `静音「${track.name}」`}
+                          >
+                            {allMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                            <span>{allMuted ? '静音' : '发声'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`mixer-mini-btn solo ${isSoloed ? 'is-solo' : ''}`}
+                            onClick={() => onSoloTrack(track.index)}
+                            aria-pressed={isSoloed}
+                            title={isSoloed ? '取消独奏（恢复全部声部）' : `仅听「${track.name}」独奏`}
+                          >
+                            <Headphones size={12} />
+                            <span>独奏</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="track-mixer-bottom">
+                        <div className="track-mixer-vol">
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={mix.volume}
+                            onChange={(e) =>
+                              onTrackVolumeChange(track.index, Number(e.target.value))
+                            }
+                            aria-label={`${track.name} 音量`}
+                            className="track-vol-slider"
+                          />
+                          <span className="track-vol-readout">{Math.round(mix.volume * 100)}%</span>
+                        </div>
+                        {track.isTwoHandPiano && (
+                          <div className="track-mixer-hands">
+                            <button
+                              type="button"
+                              className={`mixer-hand-chip rh ${rhMuted ? 'is-muted' : ''}`}
+                              onClick={() => onToggleTrackHandMute(track.index, 'rh')}
+                              aria-pressed={!rhMuted}
+                              title={rhMuted ? `开启 ${track.name} 右手` : `静音 ${track.name} 右手`}
+                            >
+                              右
+                            </button>
+                            <button
+                              type="button"
+                              className={`mixer-hand-chip lh ${lhMuted ? 'is-muted' : ''}`}
+                              onClick={() => onToggleTrackHandMute(track.index, 'lh')}
+                              aria-pressed={!lhMuted}
+                              title={lhMuted ? `开启 ${track.name} 左手` : `静音 ${track.name} 左手`}
+                            >
+                              左
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {hasAnyMixChange && (
+                <div className="mixer-reset-row">
                   <button
                     type="button"
-                    className="chip-btn hand-reset-btn"
-                    onClick={onResetHandMutes}
+                    className="chip-btn"
+                    onClick={onResetAllMixes}
                   >
-                    恢复双手
+                    恢复全部声部发声与默认音量
                   </button>
-                )}
-              </div>
+                </div>
+              )}
               <div className="popover-divider" />
             </>
+          ) : (
+            isTwoHandPiano && (
+              <>
+                <div className="hand-popover-grid">
+                  <button
+                    type="button"
+                    className={`hand-toggle-card rh ${muteRh ? 'is-muted' : ''}`}
+                    onClick={() => onToggleTrackHandMute(0, 'rh')}
+                    aria-pressed={!muteRh}
+                  >
+                    {muteRh ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                    <span>{muteRh ? '右手：静音' : '右手：发声'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`hand-toggle-card lh ${muteLh ? 'is-muted' : ''}`}
+                    onClick={() => onToggleTrackHandMute(0, 'lh')}
+                    aria-pressed={!muteLh}
+                  >
+                    {muteLh ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                    <span>{muteLh ? '左手：静音' : '左手：发声'}</span>
+                  </button>
+                  {(muteRh || muteLh) && (
+                    <button
+                      type="button"
+                      className="chip-btn hand-reset-btn"
+                      onClick={onResetAllMixes}
+                    >
+                      恢复双手
+                    </button>
+                  )}
+                </div>
+                <div className="popover-divider" />
+              </>
+            )
           )}
 
           <div className="wait-popover-row">
@@ -320,6 +479,23 @@ export function PracticeBar({
             </button>
             <span className="wait-plan-tag">{waitPlanSummary}</span>
           </div>
+
+          {isMultiTrack && (
+            <div className="popover-chips wait-track-chips">
+              <span className="wait-track-label">练习声部</span>
+              {tracks.map((t) => (
+                <button
+                  key={t.index}
+                  type="button"
+                  className={`chip-btn ${t.index === activeTrackIndex ? 'is-active' : ''}`}
+                  onClick={() => onSelectActiveTrack(t.index)}
+                >
+                  {t.name}
+                </button>
+              ))}
+            </div>
+          )}
+
           {isTwoHandPiano && (
             <div className="popover-chips">
               {WAIT_HAND_OPTIONS.map((opt) => (
@@ -335,7 +511,9 @@ export function PracticeBar({
             </div>
           )}
           <p className="wait-popover-hint">
-            双手模式下需弹齐该拍左右手音符后推进（可微错开落键）；左手橙、右手蓝，弹对变绿、弹错对应声部标红。
+            {isMultiTrack
+              ? '多声部合奏练习：将你要弹的钢琴静音、保留另一台发声，等待模式会自动播放其他声部伴奏并在你的每个落键处停驻等待。'
+              : '双手模式下需弹齐该拍左右手音符后推进（可微错开落键）；左手橙、右手蓝，弹对变绿、弹错对应声部标红。'}
           </p>
         </div>
       )}
@@ -403,17 +581,25 @@ export function PracticeBar({
               popover === 'practice' ? 'is-active' : ''
             } ${practicePillTone} ${waitWaiting ? 'is-wait-waiting' : ''}`}
             onClick={() => setPopover((p) => (p === 'practice' ? 'none' : 'practice'))}
-            aria-label="分手声部与互动等待模式"
+            aria-label={isMultiTrack ? '多声部混音与互动等待模式' : '分手声部与互动等待模式'}
             title={
               waitModeEnabled
                 ? `等待模式已开启（${waitPlanSummary}）`
-                : isTwoHandPiano
-                  ? '切换左右手静音与互动等待模式'
-                  : '互动等待模式（Wait Mode）'
+                : isMultiTrack
+                  ? '切换多部钢琴静音/独奏/音量与互动等待模式'
+                  : isTwoHandPiano
+                    ? '切换左右手静音与互动等待模式'
+                    : '互动等待模式（Wait Mode）'
             }
           >
-            {waitModeEnabled || !isTwoHandPiano ? (
+            {waitModeEnabled || (!isTwoHandPiano && !isMultiTrack) ? (
               <Target size={14} />
+            ) : isMultiTrack ? (
+              audibleTracks.length === 0 ? (
+                <VolumeX size={14} />
+              ) : (
+                <Layers size={14} />
+              )
             ) : muteRh && muteLh ? (
               <VolumeX size={14} />
             ) : (

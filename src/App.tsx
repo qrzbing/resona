@@ -15,9 +15,11 @@ import type {
   LoopRange,
   MidiPrefs,
   ScoreRecord,
+  ScoreViewMode,
   SoundFontCatalogItem,
   SoundFontMeta,
   SyncIndex,
+  TrackMixState,
   UserPrefs,
   WaitHandMode,
 } from './types';
@@ -47,7 +49,7 @@ import {
   saveScore,
   saveSoundFont,
 } from './data/db';
-import { BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
+import { BLANK_DUET_TEMPLATE, BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
 import {
   BUILTIN_SOUNDFONT,
   BUILTIN_SOUNDFONT_ID,
@@ -77,6 +79,14 @@ import {
   type FsDirectoryHandle,
   type FsPermissionState,
 } from './engine/localDirSource';
+import {
+  PERCUSSION_CHANNEL,
+  computeChannelVolumes,
+  computeMutedChannels,
+  computeWaitAccompanimentChannels,
+  getEffectiveTrackMix,
+  type MidiChannelLayout,
+} from './engine/handAudio';
 import { LivePianoEngine } from './engine/livePianoAudio';
 import { MetronomeClicker } from './engine/metronomeAudio';
 import { midiToScientific } from './engine/musicTheory';
@@ -161,14 +171,17 @@ function buildSelectionFromBeat(
   const primaryNote =
     (noteKey ? index.noteByKey.get(noteKey) : null) ?? beat.notes[0] ?? null;
 
+  const trackInfo = index.tracks[beat.trackIndex];
+  const trackIsTwoHand = Boolean(trackInfo?.isTwoHandPiano);
+
   let rhBeats: BeatSyncEntry[] = [];
   let lhBeats: BeatSyncEntry[] = [];
   let rhBeat: BeatSyncEntry | null = null;
   let lhBeat: BeatSyncEntry | null = null;
 
-  if (index.isTwoHandPiano) {
-    const rhComp = findCompanionBeats(index, beat.barIndex, 0, beat.tickInBar);
-    const lhComp = findCompanionBeats(index, beat.barIndex, 1, beat.tickInBar);
+  if (trackIsTwoHand) {
+    const rhComp = findCompanionBeats(index, beat.barIndex, 0, beat.tickInBar, beat.trackIndex);
+    const lhComp = findCompanionBeats(index, beat.barIndex, 1, beat.tickInBar, beat.trackIndex);
     if (beat.staffIndex === 0) {
       rhBeats = mergeVoiceBeats(beat, rhComp);
       lhBeats = lhComp;
@@ -184,7 +197,10 @@ function buildSelectionFromBeat(
       rhBeat = beat;
     }
   } else {
-    rhBeats = mergeVoiceBeats(beat, findCompanionBeats(index, beat.barIndex, beat.staffIndex, beat.tickInBar));
+    rhBeats = mergeVoiceBeats(
+      beat,
+      findCompanionBeats(index, beat.barIndex, beat.staffIndex, beat.tickInBar, beat.trackIndex),
+    );
     rhBeat = beat;
   }
 
@@ -192,6 +208,17 @@ function buildSelectionFromBeat(
   for (const b of rhBeats) keySet.add(b.key);
   for (const b of lhBeats) keySet.add(b.key);
   keySet.add(beat.key);
+
+  // In multi-track scores, also collect simultaneous companion beats on other tracks for full-score cursor alignment
+  if (index.trackCount > 1) {
+    for (const other of index.tracks) {
+      if (other.index === beat.trackIndex) continue;
+      for (let si = 0; si < other.staffCount; si++) {
+        const comps = findCompanionBeats(index, beat.barIndex, si, beat.tickInBar, other.index);
+        for (const cb of comps) keySet.add(cb.key);
+      }
+    }
+  }
 
   return {
     primaryBeatKey: beat.key,
@@ -259,8 +286,9 @@ export function App() {
   });
   const [isPlaying, setIsPlaying] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
-  const [muteRh, setMuteRh] = useState(false);
-  const [muteLh, setMuteLh] = useState(false);
+  const [scoreViewMode, setScoreViewMode] = useState<ScoreViewMode>('all');
+  const [activeTrackIndex, setActiveTrackIndex] = useState<number>(0);
+  const [trackMixes, setTrackMixes] = useState<Record<number, TrackMixState>>({});
   const [loopRange, setLoopRange] = useState<LoopRange | null>(null);
   const [progress, setProgress] = useState({ current: 0, end: 1 });
 
@@ -269,7 +297,7 @@ export function App() {
   const [soundFontOpen, setSoundFontOpen] = useState(false);
   const [midiOpen, setMidiOpen] = useState(false);
   const [shareTarget, setShareTarget] = useState<ScoreRecord | null>(null);
-  const [isDualChannelMidi, setIsDualChannelMidi] = useState(false);
+  const [midiChannelLayout, setMidiChannelLayout] = useState<MidiChannelLayout | null>(null);
   const [midiInputNotes, setMidiInputNotes] = useState<number[]>([]);
   const [midiInputSustain, setMidiInputSustain] = useState(false);
   const midiInputSetRef = useRef<Set<number>>(new Set());
@@ -288,7 +316,8 @@ export function App() {
   const waitStateRef = useRef<WaitModeSnapshot>(waitState);
   waitStateRef.current = waitState;
   const loadedMidiFileRef = useRef<alphaTab.midi.MidiFile | null>(null);
-  const waitAccLiveNotesRef = useRef<Set<number>>(new Set());
+  const waitAccLiveByChPitchRef = useRef<Map<string, number>>(new Map());
+  const waitAccLivePitchCountRef = useRef<Map<number, number>>(new Map());
   const waitCtrlRef = useRef<WaitModeController | null>(null);
   const selectionRef = useRef<ActiveSelection>(selection);
   selectionRef.current = selection;
@@ -449,19 +478,73 @@ export function App() {
   const waitHandMode: WaitHandMode = prefs.waitHandMode ?? 'auto';
   const waitModeEnabledRef = useRef(waitModeEnabled);
   waitModeEnabledRef.current = waitModeEnabled;
-  const isTwoHandPiano = syncIndex?.isTwoHandPiano ?? false;
+  const tracks = useMemo(() => syncIndex?.tracks ?? [], [syncIndex]);
+  const isMultiTrack = tracks.length > 1;
+  const safeActiveTrackIndex =
+    tracks.length > 0 ? Math.max(0, Math.min(activeTrackIndex, tracks.length - 1)) : 0;
+  const activeTrackIndexRef = useRef(safeActiveTrackIndex);
+  activeTrackIndexRef.current = safeActiveTrackIndex;
+  const activeTrack = tracks[safeActiveTrackIndex] ?? null;
+  const activeTrackIsTwoHand = Boolean(activeTrack?.isTwoHandPiano);
+  const activeTrackMix = useMemo(
+    () => getEffectiveTrackMix(trackMixes, safeActiveTrackIndex),
+    [trackMixes, safeActiveTrackIndex],
+  );
+  const trackMixesRef = useRef(trackMixes);
+  trackMixesRef.current = trackMixes;
+
+  const mutedSourceChannels = useMemo(
+    () => computeMutedChannels(midiChannelLayout, trackMixes),
+    [midiChannelLayout, trackMixes],
+  );
+  const channelVolumes = useMemo(
+    () => computeChannelVolumes(midiChannelLayout, trackMixes),
+    [midiChannelLayout, trackMixes],
+  );
+  const channelVolumesRef = useRef(channelVolumes);
+  channelVolumesRef.current = channelVolumes;
+
   const effectiveWaitHand = useMemo(
-    () => resolveEffectiveWaitHand(waitHandMode, isTwoHandPiano, muteRh, muteLh),
-    [waitHandMode, isTwoHandPiano, muteRh, muteLh],
+    () =>
+      resolveEffectiveWaitHand(
+        waitHandMode,
+        activeTrackIsTwoHand,
+        activeTrackMix.muteRh,
+        activeTrackMix.muteLh,
+        activeTrackMix.muted,
+      ),
+    [waitHandMode, activeTrackIsTwoHand, activeTrackMix.muteRh, activeTrackMix.muteLh, activeTrackMix.muted],
   );
   const effectiveWaitHandRef = useRef(effectiveWaitHand);
   effectiveWaitHandRef.current = effectiveWaitHand;
+
+  const waitAccompanimentChannels = useMemo(
+    () =>
+      computeWaitAccompanimentChannels(
+        midiChannelLayout,
+        trackMixes,
+        safeActiveTrackIndex,
+        effectiveWaitHand,
+      ),
+    [midiChannelLayout, trackMixes, safeActiveTrackIndex, effectiveWaitHand],
+  );
   const waitPlan = useMemo(
-    () => describeWaitModePlan(effectiveWaitHand, isTwoHandPiano, muteRh, muteLh),
-    [effectiveWaitHand, isTwoHandPiano, muteRh, muteLh],
+    () => describeWaitModePlan(effectiveWaitHand, tracks, safeActiveTrackIndex, trackMixes),
+    [effectiveWaitHand, tracks, safeActiveTrackIndex, trackMixes],
   );
   const waitPlanSummary = `${waitPlan.handLabel} · ${waitPlan.accompanimentLabel}`;
   const effectiveIsPlaying = waitModeEnabled ? waitState.active : isPlaying;
+
+  // Clamp activeTrackIndex / scoreViewMode cleanly if edits remove tracks
+  useEffect(() => {
+    if (tracks.length === 0) return;
+    if (activeTrackIndex >= tracks.length) {
+      setActiveTrackIndex(0);
+    }
+    if (typeof scoreViewMode === 'number' && scoreViewMode >= tracks.length) {
+      setScoreViewMode('all');
+    }
+  }, [tracks.length, activeTrackIndex, scoreViewMode]);
 
   const midiPrefs: MidiPrefs = useMemo(
     () => ({ ...DEFAULT_MIDI_PREFS, ...(prefs.midi ?? {}) }),
@@ -585,12 +668,13 @@ export function App() {
     if (isMidiOutActiveRef.current) {
       midiCtrlRef.current?.releaseAllTrackedNotes();
     }
-    if (waitAccLiveNotesRef.current.size > 0) {
-      for (const midi of waitAccLiveNotesRef.current) {
+    if (waitAccLivePitchCountRef.current.size > 0) {
+      for (const midi of waitAccLivePitchCountRef.current.keys()) {
         livePianoRef.current?.noteOff(midi);
       }
-      waitAccLiveNotesRef.current.clear();
+      waitAccLivePitchCountRef.current.clear();
     }
+    waitAccLiveByChPitchRef.current.clear();
   }, []);
 
   const dispatchWaitAccompaniment = useCallback(
@@ -604,21 +688,42 @@ export function App() {
       engine.unlock();
       const NOTE_ON = alphaTab.midi.MidiEventType.NoteOn;
       const NOTE_OFF = alphaTab.midi.MidiEventType.NoteOff;
+      const byChPitch = waitAccLiveByChPitchRef.current;
+      const pitchCounts = waitAccLivePitchCountRef.current;
+
+      const releaseOne = (ch: number, pitch: number) => {
+        const key = `${ch}:${pitch}`;
+        if (!byChPitch.has(key)) return;
+        byChPitch.delete(key);
+        const nextCount = (pitchCounts.get(pitch) ?? 1) - 1;
+        if (nextCount <= 0) {
+          pitchCounts.delete(pitch);
+          engine.noteOff(pitch);
+        } else {
+          pitchCounts.set(pitch, nextCount);
+        }
+      };
+
       for (const ev of events) {
         if (ev.type === NOTE_ON) {
           const nEv = ev as alphaTab.midi.NoteOnEvent;
+          if (nEv.channel === PERCUSSION_CHANNEL) continue;
           if (nEv.noteVelocity <= 0) {
-            waitAccLiveNotesRef.current.delete(nEv.noteKey);
-            engine.noteOff(nEv.noteKey);
+            releaseOne(nEv.channel, nEv.noteKey);
           } else {
-            waitAccLiveNotesRef.current.add(nEv.noteKey);
-            const vel = Math.max(0.12, Math.min(1, (nEv.noteVelocity / 127) * 0.88));
+            const key = `${nEv.channel}:${nEv.noteKey}`;
+            if (!byChPitch.has(key)) {
+              byChPitch.set(key, nEv.noteKey);
+              pitchCounts.set(nEv.noteKey, (pitchCounts.get(nEv.noteKey) ?? 0) + 1);
+            }
+            const trackVol = channelVolumesRef.current[nEv.channel] ?? 1;
+            const vel = Math.max(0.08, Math.min(1, (nEv.noteVelocity / 127) * 0.88 * trackVol));
             engine.noteOn(nEv.noteKey, vel);
           }
         } else if (ev.type === NOTE_OFF) {
           const nEv = ev as alphaTab.midi.NoteOffEvent;
-          waitAccLiveNotesRef.current.delete(nEv.noteKey);
-          engine.noteOff(nEv.noteKey);
+          if (nEv.channel === PERCUSSION_CHANNEL) continue;
+          releaseOne(nEv.channel, nEv.noteKey);
         }
       }
     },
@@ -634,14 +739,17 @@ export function App() {
         const idx = syncIndexRef.current;
         if (!idx) return;
         const hand = effectiveWaitHandRef.current;
+        const targetTrack = activeTrackIndexRef.current;
+        const trackBeats = step.beats.filter((b) => b.trackIndex === targetTrack);
+        const pool = trackBeats.length > 0 ? trackBeats : step.beats;
         const preferred =
           hand === 'lh'
-            ? (step.beats.find((b) => b.staffIndex === 1 && !b.isRest) ??
-              step.beats.find((b) => b.staffIndex === 1) ??
-              step.beats[0])
-            : (step.beats.find((b) => b.staffIndex === 0 && !b.isRest) ??
-              step.beats.find((b) => b.staffIndex === 0) ??
-              step.beats[0]);
+            ? (pool.find((b) => b.staffIndex === 1 && !b.isRest) ??
+              pool.find((b) => b.staffIndex === 1) ??
+              pool[0])
+            : (pool.find((b) => b.staffIndex === 0 && !b.isRest) ??
+              pool.find((b) => b.staffIndex === 0) ??
+              pool[0]);
         if (preferred) {
           setSelection(buildSelectionFromBeat(idx, preferred, null, 'wait'));
         }
@@ -678,21 +786,20 @@ export function App() {
   // Keep WaitModeController config live-updated mid-session
   useEffect(() => {
     waitCtrlRef.current?.updateConfig({
+      targetTrackIndex: safeActiveTrackIndex,
+      targetTrackIsTwoHand: activeTrackIsTwoHand,
       effectiveHand: effectiveWaitHand,
-      isDualChannel: isDualChannelMidi || isTwoHandPiano,
-      muteRh,
-      muteLh,
+      accompanimentChannels: waitAccompanimentChannels,
       tempoRate: prefs.tempoRate,
       countInEnabled,
       metronomeEnabled,
       loopRange,
     });
   }, [
+    safeActiveTrackIndex,
+    activeTrackIsTwoHand,
     effectiveWaitHand,
-    isDualChannelMidi,
-    isTwoHandPiano,
-    muteRh,
-    muteLh,
+    waitAccompanimentChannels,
     prefs.tempoRate,
     countInEnabled,
     metronomeEnabled,
@@ -707,9 +814,8 @@ export function App() {
       channel: midiPrefs.midiOutChannel,
       velocityScale: midiPrefs.midiOutVelocityScale,
       sustainMode: midiPrefs.midiOutSustainMode,
-      muteRh,
-      muteLh,
-      isDualChannel: isDualChannelMidi,
+      mutedSourceChannels,
+      metronomeChannel: midiChannelLayout?.metronomeChannel,
     });
   }, [
     midiPrefs.midiOutEnabled,
@@ -717,9 +823,8 @@ export function App() {
     midiPrefs.midiOutChannel,
     midiPrefs.midiOutVelocityScale,
     midiPrefs.midiOutSustainMode,
-    muteRh,
-    muteLh,
-    isDualChannelMidi,
+    mutedSourceChannels,
+    midiChannelLayout?.metronomeChannel,
   ]);
 
   useEffect(() => {
@@ -1203,8 +1308,9 @@ export function App() {
     waitCtrlRef.current?.stop(false);
     setIsPlaying(false);
     setLoopRange(null);
-    setMuteRh(false);
-    setMuteLh(false);
+    setScoreViewMode('all');
+    setActiveTrackIndex(0);
+    setTrackMixes({});
     setEditorMode('read');
 
     setDraftAlphaTex(target.alphaTex);
@@ -1460,24 +1566,27 @@ export function App() {
     };
   }, []);
 
-  // Audition helper that respects RH / LH mute states and merges all active voices
+  // Audition helper that respects track/hand mute states and merges all active voices
   const auditionSelection = useCallback(
     (sel: ActiveSelection, singleHandOnly = false) => {
+      const targetTrackIdx = sel.primaryBeat?.trackIndex ?? activeTrackIndexRef.current;
+      const mix = getEffectiveTrackMix(trackMixesRef.current, targetTrackIdx);
       const midis: number[] = [];
       if (singleHandOnly && sel.primaryBeat) {
         const staffIdx = sel.primaryBeat.staffIndex;
-        const muted = (staffIdx === 0 && muteRh) || (staffIdx === 1 && muteLh);
+        const muted =
+          (!mix.muted && ((staffIdx === 0 && mix.muteRh) || (staffIdx === 1 && mix.muteLh)));
         if (!muted) {
           for (const n of sel.primaryBeat.notes) midis.push(n.midi);
         }
       } else {
-        if (!muteRh) {
+        if (!mix.muteRh) {
           const rhList = sel.rhBeats.length > 0 ? sel.rhBeats : sel.rhBeat ? [sel.rhBeat] : [];
           for (const b of rhList) {
             for (const n of b.notes) midis.push(n.midi);
           }
         }
-        if (!muteLh) {
+        if (!mix.muteLh) {
           const lhList = sel.lhBeats.length > 0 ? sel.lhBeats : sel.lhBeat ? [sel.lhBeat] : [];
           for (const b of lhList) {
             for (const n of b.notes) midis.push(n.midi);
@@ -1488,11 +1597,153 @@ export function App() {
         if (isMidiOutActiveRef.current && midiCtrlRef.current?.auditionPitches(midis, 520)) {
           return;
         }
-        scoreRef.current?.auditionPitches(midis, 520);
+        const program = syncIndexRef.current?.tracks[targetTrackIdx]?.program;
+        scoreRef.current?.auditionPitches(midis, 520, program);
       }
     },
-    [muteRh, muteLh],
+    [],
   );
+
+  const focusSelectionOnTrack = useCallback((trackIdx: number) => {
+    const idx = syncIndexRef.current;
+    if (!idx || !idx.tracks[trackIdx]) return;
+    const curBeat = selectionRef.current.primaryBeat;
+    const barIdx = curBeat?.barIndex ?? 0;
+    const tickInBar = curBeat?.tickInBar ?? 0;
+    const rhComp = findCompanionBeats(idx, barIdx, 0, tickInBar, trackIdx);
+    const lhComp = findCompanionBeats(idx, barIdx, 1, tickInBar, trackIdx);
+    const candidate =
+      pickRepresentativeBeat(rhComp) ??
+      pickRepresentativeBeat(lhComp) ??
+      idx.timeline.find((s) => s.beats.some((b) => b.trackIndex === trackIdx))?.beats.find(
+        (b) => b.trackIndex === trackIdx,
+      ) ??
+      null;
+    if (candidate) {
+      setSelection(buildSelectionFromBeat(idx, candidate, null, 'step'));
+    }
+  }, []);
+
+  const handleScoreViewModeChange = useCallback(
+    (mode: ScoreViewMode) => {
+      setScoreViewMode(mode);
+      if (typeof mode === 'number') {
+        setActiveTrackIndex(mode);
+        focusSelectionOnTrack(mode);
+      }
+    },
+    [focusSelectionOnTrack],
+  );
+
+  const handleSelectActiveTrack = useCallback(
+    (trackIdx: number) => {
+      setActiveTrackIndex(trackIdx);
+      setScoreViewMode((cur) => (typeof cur === 'number' ? trackIdx : cur));
+      focusSelectionOnTrack(trackIdx);
+    },
+    [focusSelectionOnTrack],
+  );
+
+  const handleCycleActiveTrack = useCallback(() => {
+    if (tracks.length <= 1) return;
+    const next = (safeActiveTrackIndex + 1) % tracks.length;
+    handleSelectActiveTrack(next);
+  }, [tracks.length, safeActiveTrackIndex, handleSelectActiveTrack]);
+
+  const handleToggleTrackMute = useCallback(
+    (trackIdx: number) => {
+      const trackInfo = syncIndexRef.current?.tracks[trackIdx];
+      setTrackMixes((prev) => {
+        const cur = getEffectiveTrackMix(prev, trackIdx);
+        const isAllMuted =
+          cur.muted || (Boolean(trackInfo?.isTwoHandPiano) && cur.muteRh && cur.muteLh);
+        if (isAllMuted) {
+          return {
+            ...prev,
+            [trackIdx]: { ...cur, muted: false, muteRh: false, muteLh: false },
+          };
+        }
+        return {
+          ...prev,
+          [trackIdx]: { ...cur, muted: true },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleSoloTrack = useCallback((trackIdx: number) => {
+    const allTracks = syncIndexRef.current?.tracks ?? [];
+    if (allTracks.length <= 1) return;
+    setTrackMixes((prev) => {
+      const isTrackAudible = (t: (typeof allTracks)[number]) => {
+        const m = getEffectiveTrackMix(prev, t.index);
+        return !(m.muted || (t.isTwoHandPiano && m.muteRh && m.muteLh));
+      };
+      const audible = allTracks.filter(isTrackAudible);
+      const alreadySoloed = audible.length === 1 && audible[0].index === trackIdx;
+      const next: Record<number, TrackMixState> = { ...prev };
+      if (alreadySoloed) {
+        // Restore all tracks to audible (preserving individual volumes)
+        for (const t of allTracks) {
+          const cur = getEffectiveTrackMix(prev, t.index);
+          next[t.index] = { ...cur, muted: false, muteRh: false, muteLh: false };
+        }
+      } else {
+        for (const t of allTracks) {
+          const cur = getEffectiveTrackMix(prev, t.index);
+          if (t.index === trackIdx) {
+            const bothHandsMuted = t.isTwoHandPiano && cur.muteRh && cur.muteLh;
+            next[t.index] = {
+              ...cur,
+              muted: false,
+              muteRh: bothHandsMuted ? false : cur.muteRh,
+              muteLh: bothHandsMuted ? false : cur.muteLh,
+            };
+          } else {
+            next[t.index] = { ...cur, muted: true };
+          }
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTrackVolumeChange = useCallback((trackIdx: number, volume: number) => {
+    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+    setTrackMixes((prev) => {
+      const cur = getEffectiveTrackMix(prev, trackIdx);
+      return { ...prev, [trackIdx]: { ...cur, volume: clamped } };
+    });
+  }, []);
+
+  const handleToggleTrackHandMute = useCallback((trackIdx: number, hand: 'rh' | 'lh') => {
+    setTrackMixes((prev) => {
+      const cur = getEffectiveTrackMix(prev, trackIdx);
+      if (cur.muted) {
+        // Unmuting one hand from a wholly muted track: enable only that hand, keep the other muted
+        return {
+          ...prev,
+          [trackIdx]: {
+            ...cur,
+            muted: false,
+            muteRh: hand === 'rh' ? false : true,
+            muteLh: hand === 'lh' ? false : true,
+          },
+        };
+      }
+      const nextRh = hand === 'rh' ? !cur.muteRh : cur.muteRh;
+      const nextLh = hand === 'lh' ? !cur.muteLh : cur.muteLh;
+      return {
+        ...prev,
+        [trackIdx]: { ...cur, muteRh: nextRh, muteLh: nextLh },
+      };
+    });
+  }, []);
+
+  const handleResetAllMixes = useCallback(() => {
+    setTrackMixes({});
+  }, []);
 
   // Unified Play / Pause handler (routes to Wait Mode sequencer when Wait Mode is enabled)
   const handlePlayPause = useCallback(() => {
@@ -1534,17 +1785,42 @@ export function App() {
   const handleWaitHandModeChange = useCallback(
     (mode: WaitHandMode) => {
       updatePrefs({ waitHandMode: mode });
-      if (isTwoHandPiano) {
+      const targetIdx = activeTrackIndexRef.current;
+      if (activeTrackIsTwoHand) {
         if (mode === 'rh') {
-          setMuteRh(true);
-          setMuteLh(false);
+          setTrackMixes((prev) => ({
+            ...prev,
+            [targetIdx]: {
+              ...getEffectiveTrackMix(prev, targetIdx),
+              muted: false,
+              muteRh: true,
+              muteLh: false,
+            },
+          }));
         } else if (mode === 'lh') {
-          setMuteRh(false);
-          setMuteLh(true);
+          setTrackMixes((prev) => ({
+            ...prev,
+            [targetIdx]: {
+              ...getEffectiveTrackMix(prev, targetIdx),
+              muted: false,
+              muteRh: false,
+              muteLh: true,
+            },
+          }));
+        } else if (mode === 'both' && isMultiTrack) {
+          setTrackMixes((prev) => ({
+            ...prev,
+            [targetIdx]: {
+              ...getEffectiveTrackMix(prev, targetIdx),
+              muted: true,
+              muteRh: false,
+              muteLh: false,
+            },
+          }));
         }
       }
     },
-    [isTwoHandPiano, updatePrefs],
+    [activeTrackIsTwoHand, isMultiTrack, updatePrefs],
   );
 
   // 1. Score -> Text & Keyboard sync (single tap on staff)
@@ -1553,6 +1829,9 @@ export function App() {
       if (!syncIndex) return;
       const beat = syncIndex.beatByKey.get(beatKey);
       if (!beat) return;
+      if (beat.trackIndex !== activeTrackIndexRef.current) {
+        setActiveTrackIndex(beat.trackIndex);
+      }
       if (waitCtrlRef.current?.isActive()) {
         waitCtrlRef.current.seekToTick(beat.absoluteTick);
         return;
@@ -1574,6 +1853,9 @@ export function App() {
       if (syncIndex) {
         const beat = syncIndex.beatByKey.get(beatKey);
         if (beat) {
+          if (beat.trackIndex !== activeTrackIndexRef.current) {
+            setActiveTrackIndex(beat.trackIndex);
+          }
           setSelection(buildSelectionFromBeat(syncIndex, beat, null, 'score'));
         }
       }
@@ -1594,6 +1876,9 @@ export function App() {
       if (!syncIndex) return;
       const hit = findSyncAtOffset(syncIndex, offset);
       if (!hit.beat) return;
+      if (hit.beat.trackIndex !== activeTrackIndexRef.current) {
+        setActiveTrackIndex(hit.beat.trackIndex);
+      }
       const nextSel = buildSelectionFromBeat(syncIndex, hit.beat, hit.note?.key ?? null, 'text');
       setSelection(nextSel);
       scoreRef.current?.seekToTick(hit.beat.absoluteTick);
@@ -1605,7 +1890,7 @@ export function App() {
     [syncIndex, editorMode, isPlaying, auditionSelection],
   );
 
-  // 3. Playback -> Score + Text + Keyboard sync (full multi-voice support)
+  // 3. Playback -> Score + Text + Keyboard sync (full multi-track & multi-voice support)
   const handlePlaybackBeatsChange = useCallback(
     (beatKeys: string[]) => {
       if (!syncIndex) return;
@@ -1620,19 +1905,36 @@ export function App() {
         if (b.absoluteTick > refBeat.absoluteTick) refBeat = b;
       }
 
-      const matchedRh = matched.filter((b) => b.staffIndex === 0);
-      const matchedLh = syncIndex.isTwoHandPiano ? matched.filter((b) => b.staffIndex === 1) : [];
+      const focusTrackIdx = activeTrackIndexRef.current;
+      const focusTrackInfo = syncIndex.tracks[focusTrackIdx] ?? syncIndex.tracks[0];
+      const focusIsTwoHand = Boolean(focusTrackInfo?.isTwoHandPiano);
 
-      // Merge exact matched beats with any sustained companion voices at the same tick
-      const rhComp = findCompanionBeats(syncIndex, refBeat.barIndex, 0, refBeat.tickInBar);
+      const matchedForFocus = matched.filter((b) => b.trackIndex === focusTrackIdx);
+      const matchedRh = matchedForFocus.filter((b) => b.staffIndex === 0);
+      const matchedLh = focusIsTwoHand ? matchedForFocus.filter((b) => b.staffIndex === 1) : [];
+
+      // Merge exact matched beats with any sustained companion voices on the focused track at the same tick
+      const rhComp = findCompanionBeats(
+        syncIndex,
+        refBeat.barIndex,
+        0,
+        refBeat.tickInBar,
+        focusTrackIdx,
+      );
       const rhByVoice = new Map<number, BeatSyncEntry>();
       for (const b of rhComp) rhByVoice.set(b.voiceIndex, b);
       for (const b of matchedRh) rhByVoice.set(b.voiceIndex, b);
       const rhBeats = Array.from(rhByVoice.values()).sort((a, b) => a.voiceIndex - b.voiceIndex);
 
       let lhBeats: BeatSyncEntry[] = [];
-      if (syncIndex.isTwoHandPiano) {
-        const lhComp = findCompanionBeats(syncIndex, refBeat.barIndex, 1, refBeat.tickInBar);
+      if (focusIsTwoHand) {
+        const lhComp = findCompanionBeats(
+          syncIndex,
+          refBeat.barIndex,
+          1,
+          refBeat.tickInBar,
+          focusTrackIdx,
+        );
         const lhByVoice = new Map<number, BeatSyncEntry>();
         for (const b of lhComp) lhByVoice.set(b.voiceIndex, b);
         for (const b of matchedLh) lhByVoice.set(b.voiceIndex, b);
@@ -1705,10 +2007,12 @@ export function App() {
       const step = syncIndex.timeline[nextIdx];
       if (!step) return;
 
+      const trackBeats = step.beats.filter((b) => b.trackIndex === activeTrackIndexRef.current);
+      const pool = trackBeats.length > 0 ? trackBeats : step.beats;
       const preferred =
         prefs.followHand === 'lh'
-          ? (step.beats.find((b) => b.staffIndex === 1) ?? step.beats[0])
-          : (step.beats.find((b) => b.staffIndex === 0) ?? step.beats[0]);
+          ? (pool.find((b) => b.staffIndex === 1) ?? pool[0])
+          : (pool.find((b) => b.staffIndex === 0) ?? pool[0]);
       if (!preferred) return;
 
       const nextSel = buildSelectionFromBeat(syncIndex, preferred, null, 'step');
@@ -1733,10 +2037,12 @@ export function App() {
         return;
       }
 
+      const trackBeats = step.beats.filter((b) => b.trackIndex === activeTrackIndexRef.current);
+      const pool = trackBeats.length > 0 ? trackBeats : step.beats;
       const preferred =
         prefs.followHand === 'lh'
-          ? (step.beats.find((b) => b.staffIndex === 1) ?? step.beats[0])
-          : (step.beats.find((b) => b.staffIndex === 0) ?? step.beats[0]);
+          ? (pool.find((b) => b.staffIndex === 1) ?? pool[0])
+          : (pool.find((b) => b.staffIndex === 0) ?? pool[0]);
       if (!preferred) return;
 
       const nextSel = buildSelectionFromBeat(syncIndex, preferred, null, 'step');
@@ -1864,6 +2170,22 @@ export function App() {
       id: generateScoreId(),
       title: '新建钢琴练习',
       alphaTex: BLANK_SCORE_TEMPLATE,
+      notesMarkdown: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    await saveScore(newScore);
+    const nextList = [newScore, ...scores];
+    setScores(nextList);
+    selectScoreById(newScore.id, nextList);
+    setEditorMode('edit');
+  };
+
+  const handleCreateBlankDuet = async () => {
+    const newScore: ScoreRecord = {
+      id: generateScoreId(),
+      title: '新建双钢琴合奏',
+      alphaTex: BLANK_DUET_TEMPLATE,
       notesMarkdown: '',
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -2774,9 +3096,9 @@ export function App() {
         return false;
       }
 
-      // Check next beat on the SAME staff AND SAME voice for ties
+      // Check next beat on the SAME track, SAME staff AND SAME voice for ties
       const sameBarBeats = syncIndex.beatsByBarStaffVoice.get(
-        `${beat.barIndex}:${beat.staffIndex}:${beat.voiceIndex}`,
+        `${beat.trackIndex}:${beat.barIndex}:${beat.staffIndex}:${beat.voiceIndex}`,
       );
       let nextBeat: BeatSyncEntry | null = null;
       if (sameBarBeats) {
@@ -2787,7 +3109,7 @@ export function App() {
       }
       if (!nextBeat) {
         const nextBarBeats = syncIndex.beatsByBarStaffVoice.get(
-          `${beat.barIndex + 1}:${beat.staffIndex}:${beat.voiceIndex}`,
+          `${beat.trackIndex}:${beat.barIndex + 1}:${beat.staffIndex}:${beat.voiceIndex}`,
         );
         nextBeat = nextBarBeats?.[0] ?? null;
       }
@@ -2834,11 +3156,18 @@ export function App() {
     let min = Infinity;
     let max = -Infinity;
     for (const n of syncIndex.noteByKey.values()) {
+      if (isMultiTrack && n.trackIndex !== safeActiveTrackIndex) continue;
       if (n.midi < min) min = n.midi;
       if (n.midi > max) max = n.midi;
     }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      for (const n of syncIndex.noteByKey.values()) {
+        if (n.midi < min) min = n.midi;
+        if (n.midi > max) max = n.midi;
+      }
+    }
     return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
-  }, [syncIndex]);
+  }, [syncIndex, isMultiTrack, safeActiveTrackIndex]);
 
   const currentKeySig = selection.primaryBeat?.keySignature ?? 0;
   const primaryStaffIndex = selection.primaryBeat?.staffIndex ?? 0;
@@ -3160,8 +3489,10 @@ export function App() {
             tempoRate={prefs.tempoRate}
             masterVolume={prefs.masterVolume ?? 1}
             volumeToast={volumeToast}
-            muteRh={muteRh}
-            muteLh={muteLh}
+            tracks={tracks}
+            scoreViewMode={scoreViewMode}
+            activeTrackIndex={safeActiveTrackIndex}
+            trackMixes={trackMixes}
             muteInternalSynth={isMidiOutActive}
             countInEnabled={countInEnabled}
             metronomeEnabled={metronomeEnabled}
@@ -3184,13 +3515,15 @@ export function App() {
             onDismissIosMuteHint={() => updatePrefs({ iosMuteHintDismissed: true })}
             onLayoutModeChange={(mode) => updatePrefs({ layoutMode: mode })}
             onScoreScaleChange={(scale) => updatePrefs({ scoreScale: scale })}
+            onScoreViewModeChange={handleScoreViewModeChange}
+            onToggleTrackMute={handleToggleTrackMute}
             onSelectFromScore={handleSelectFromScore}
             onDoubleTapFromScore={handleDoubleTapFromScore}
             onPlaybackBeatsChange={handlePlaybackBeatsChange}
             onPlayerStateChange={setIsPlaying}
             onPlayerReadyChange={setPlayerReady}
             onProgressChange={(current, end) => setProgress({ current, end: Math.max(1, end) })}
-            onDualChannelChange={setIsDualChannelMidi}
+            onChannelLayoutChange={setMidiChannelLayout}
             onMidiFileLoaded={(midiFile) => {
               loadedMidiFileRef.current = midiFile;
               waitCtrlRef.current?.loadScore(syncIndexRef.current, midiFile);
@@ -3223,7 +3556,8 @@ export function App() {
             <div className="pane-bottom">
               <SyncBar
                 selection={selection}
-                isTwoHandPiano={isTwoHandPiano}
+                isTwoHandPiano={activeTrackIsTwoHand}
+                activeTrackName={isMultiTrack ? (activeTrack?.name ?? null) : null}
                 solfegeMode={prefs.solfegeMode}
                 followHand={prefs.followHand}
                 canCloseEditor={editorMode === 'read'}
@@ -3304,7 +3638,7 @@ export function App() {
                 )}
                 {waitState.expectedRhMidis.length > 0 && (
                   <>
-                    {isTwoHandPiano && (
+                    {activeTrackIsTwoHand && (
                       <span className="wait-hand-prefix rh">
                         <i className="hand-dot rh" />右
                       </span>
@@ -3410,6 +3744,8 @@ export function App() {
           keySignature={currentKeySig}
           autoCenter={prefs.keyboardAutoCenter}
           computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen && !midiOpen && !shareTarget}
+          activeTrackLabel={isMultiTrack ? (activeTrack?.shortName || activeTrack?.name || null) : null}
+          onCycleActiveTrack={handleCycleActiveTrack}
           onToggleAutoCenter={() =>
             updatePrefs({ keyboardAutoCenter: !prefs.keyboardAutoCenter })
           }
@@ -3425,7 +3761,10 @@ export function App() {
         <PracticeBar
           isPlaying={effectiveIsPlaying}
           isReady={playerReady}
-          isTwoHandPiano={isTwoHandPiano}
+          tracks={tracks}
+          activeTrackIndex={safeActiveTrackIndex}
+          trackMixes={trackMixes}
+          isTwoHandPiano={activeTrackIsTwoHand}
           tempoRate={prefs.tempoRate}
           countInEnabled={countInEnabled}
           metronomeEnabled={metronomeEnabled}
@@ -3434,8 +3773,6 @@ export function App() {
           effectiveWaitHand={effectiveWaitHand}
           waitWaiting={waitModeEnabled && waitState.active && waitState.phase === 'waiting'}
           waitPlanSummary={waitPlanSummary}
-          muteRh={muteRh}
-          muteLh={muteLh}
           loopRange={loopRange}
           currentBarIndex={currentBarIndex}
           totalBars={syncIndex?.barCount ?? 0}
@@ -3450,12 +3787,12 @@ export function App() {
           onToggleMetronome={() => updatePrefs({ metronomeEnabled: !metronomeEnabled })}
           onToggleWaitMode={handleToggleWaitMode}
           onWaitHandModeChange={handleWaitHandModeChange}
-          onToggleMuteRh={() => setMuteRh((v) => !v)}
-          onToggleMuteLh={() => setMuteLh((v) => !v)}
-          onResetHandMutes={() => {
-            setMuteRh(false);
-            setMuteLh(false);
-          }}
+          onSelectActiveTrack={handleSelectActiveTrack}
+          onToggleTrackMute={handleToggleTrackMute}
+          onSoloTrack={handleSoloTrack}
+          onTrackVolumeChange={handleTrackVolumeChange}
+          onToggleTrackHandMute={handleToggleTrackHandMute}
+          onResetAllMixes={handleResetAllMixes}
           onLoopRangeChange={setLoopRange}
           onToggleEditor={() => updatePrefs({ editorVisible: !prefs.editorVisible })}
           onToggleKeyboard={() => updatePrefs({ keyboardVisible: !prefs.keyboardVisible })}
@@ -3479,6 +3816,7 @@ export function App() {
         onClose={() => setLibraryOpen(false)}
         onSelectScore={(id) => selectScoreById(id)}
         onCreateBlank={() => void handleCreateBlank()}
+        onCreateBlankDuet={() => void handleCreateBlankDuet()}
         onToggleFavorite={(id) => void handleToggleFavorite(id)}
         onShareScore={(score) => {
           setLibraryOpen(false);
@@ -3520,7 +3858,8 @@ export function App() {
         open={midiOpen}
         snapshot={midiSnapshot}
         midiPrefs={midiPrefs}
-        isTwoHandPiano={isTwoHandPiano}
+        isTwoHandPiano={activeTrackIsTwoHand}
+        multiTrackLabel={isMultiTrack ? (activeTrack?.name ?? null) : null}
         waitModeEnabled={waitModeEnabled}
         waitHandMode={waitHandMode}
         waitPlanSummary={waitPlanSummary}

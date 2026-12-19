@@ -49,11 +49,13 @@ Try it online at **[https://resona.honkai.today/](https://resona.honkai.today/)*
   - **Pedal Conflict Protection**: Defaults to `note-extend` sustain (avoiding `CC64` fights with your physical damper pedal), with optional raw `CC64` passthrough, `30%–120%` velocity scaling, test arpeggio, and one-click **MIDI Panic** (`CC64=0` + `CC123`).
 - **MIDI In (Real-Time Input)**: Lights up played keys and sustain pedal state on the virtual keyboard in real time, drives Wait Mode judging, and optionally triggers the local SoundFont engine for silent MIDI controllers.
 
-### 4. Dual-Hand Audio Engine & Practice Controls
-- **True Dual-Channel Hand Mute/Solo**: Splits single-track, two-staff piano scores into independent RH (`Ch 0/1`) and LH (`Ch 2/3`) MIDI channels so you can mute or solo either hand live mid-playback without breaking the grand-staff brace.
-- **Realistic Sustain Pedal Rendering**: Parses `Ped. ... *` markings and applies smart `NoteOff` extension (clamped cleanly before pitch re-strikes) alongside standard `CC64` events, ensuring authentic damper resonance even inside TinySoundFont.
+### 4. Multi-Piano / Multi-Part Mixer, Dual-Hand Audio & Practice Controls
+- **Multi-Piano & Multi-Part Ensemble Support**: Natively parses multi-track `alphaTex` (`\track`) scores — e.g., two pianos, four-hand duets, or piano + band/strings — with instant **Full Score / Part View** switching (zero playback interruption), independent per-track **Mute / Solo / Volume** mixer, per-track **RH / LH** hand isolation, independent per-piano sustain pedals, and automatic channel allocation skipping GM Percussion (`Ch 9`).
+- **True Dual-Channel Hand Mute/Solo**: Splits each two-staff piano track into independent RH and LH MIDI channels so you can mute or solo any piano or hand live mid-playback without breaking grand-staff braces.
+- **Multi-Part Interactive Wait Mode**: Pick any piano/part as your practice focus, mute it while keeping other pianos/parts audible, and Wait Mode smoothly plays the rest of the ensemble as live accompaniment while pausing at every note/chord of your part.
+- **Realistic Sustain Pedal Rendering**: Parses `Ped. ... *` markings per track and applies smart `NoteOff` extension (clamped cleanly before pitch re-strikes) alongside standard `CC64` events, ensuring authentic damper resonance even inside TinySoundFont.
 - **Tempo, Loop, Count-in & Metronome**: `50%–125%` tempo control, A–B measure looping, and a zero-dependency Web Audio woodblock count-in & metronome (works with piano-only SoundFonts that omit GM percussion Bank 128).
-- **Mobile-Friendly Practice Bar**: Compact 7-button bottom bar with unified **Tempo & Loop** and **Hands & Wait** popovers that fit cleanly on 360px–390px screens.
+- **Mobile-Friendly Practice Bar**: Compact 7-button bottom bar with unified **Tempo & Loop** and **Parts / Hands & Wait** popovers that fit cleanly on 360px–390px screens.
 
 ### 5. Low-Latency Polyphonic Virtual Keyboard
 - **32-Voice Web Audio Piano Engine**: Reuses the active `.sf2` / `.sf3` SoundFont via single-velocity-layer pruning (~80% lower RAM and decode overhead) with native `decodeAudioData` and an automatic chunked JS Vorbis fallback for iOS Safari.
@@ -72,7 +74,7 @@ Try it online at **[https://resona.honkai.today/](https://resona.honkai.today/)*
 - **Privacy First**: Optional Personal Access Tokens (PAT) and OS directory handles are stored strictly in local browser storage and are never included in JSON backup exports.
 
 ### 8. Local-First Library, Obsidian Workflow & Serverless Share Links
-- **Built-in Open Piano Scores**: Ships with 6 complete two-hand piano `alphaTex` scores in [`scores/`](./scores) ready to play and practice immediately.
+- **Built-in Open Piano Scores**: Ships with 7 complete `alphaTex` scores in [`scores/`](./scores) (6 two-hand solo pieces + 1 two-piano Canon in D duet demo) plus one-click single-piano and two-piano templates ready to play and edit immediately.
 - **IndexedDB Storage + Backup**: Full score library with favorites, per-score fingering/study notes, and one-click JSON backup & restore (merge or overwrite).
 - **Obsidian Tab Flow Compatible**: Import/export standalone `.atex` files (embeddable via `![[score.atex]]`) and `.md` files (losslessly preserves surrounding Markdown notes above ` ```alphatex ` blocks; batch-imports multiple `alphatex` blocks from a single Markdown document).
 - **Serverless Compressed Share Links**: Encodes scores (and optional notes) into self-contained URL hashes (`#s=1.<deflate-raw+base64url>` or `#p=<presetId>`) — zero backend database required. Supports copying raw URLs, Markdown links, Web Share API, and instant preview with one-tap save.

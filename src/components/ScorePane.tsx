@@ -7,21 +7,26 @@ import {
   useState,
 } from 'react';
 import * as alphaTab from '@coderline/alphatab';
-import { Columns2, LayoutList, Minus, Plus, Volume2, VolumeX, X } from 'lucide-react';
+import { Columns2, Layers, LayoutList, Minus, Plus, Volume2, VolumeX, X } from 'lucide-react';
 import type {
   ActiveSelection,
   LoopRange,
   ScoreLayoutMode,
+  ScoreTrackInfo,
+  ScoreViewMode,
   SyncIndex,
   ThemeMode,
+  TrackMixState,
 } from '../types';
 import { beatKeyFromModel, noteKeyFromModel } from '../engine/alphatexSync';
 import {
-  applyHandMuteState,
+  applyTrackMixState,
   auditionMidiNotes,
   auditionPianoPhrase,
-  patchMidiFileForDualHand,
+  getEffectiveTrackMix,
+  patchMidiFileForTracks,
   unlockAudioOutput,
+  type MidiChannelLayout,
 } from '../engine/handAudio';
 import { prepareSoundFontForAlphaTab } from '../engine/soundfontCompat';
 
@@ -34,7 +39,7 @@ export interface ScorePaneHandle {
   stop: () => void;
   seekToTick: (tick: number) => void;
   syncCursorTick: (tick: number) => void;
-  auditionPitches: (midiKeys: number[], durationMs?: number) => void;
+  auditionPitches: (midiKeys: number[], durationMs?: number, programOverride?: number) => void;
   auditionPiano: () => void;
   loadSoundFont: (bytes: Uint8Array | null) => Promise<void>;
   unlockAudio: () => void;
@@ -51,8 +56,10 @@ interface ScorePaneProps {
   tempoRate: number;
   masterVolume: number;
   volumeToast: number | null;
-  muteRh: boolean;
-  muteLh: boolean;
+  tracks: ScoreTrackInfo[];
+  scoreViewMode: ScoreViewMode;
+  activeTrackIndex: number;
+  trackMixes: Record<number, TrackMixState>;
   muteInternalSynth: boolean;
   countInEnabled: boolean;
   metronomeEnabled: boolean;
@@ -71,13 +78,15 @@ interface ScorePaneProps {
   onDismissIosMuteHint: () => void;
   onLayoutModeChange: (mode: ScoreLayoutMode) => void;
   onScoreScaleChange: (scale: number) => void;
+  onScoreViewModeChange: (mode: ScoreViewMode) => void;
+  onToggleTrackMute: (trackIndex: number) => void;
   onSelectFromScore: (beatKey: string, noteKey: string | null) => void;
   onDoubleTapFromScore: (beatKey: string, tick: number) => void;
   onPlaybackBeatsChange: (beatKeys: string[]) => void;
   onPlayerStateChange: (playing: boolean) => void;
   onPlayerReadyChange: (ready: boolean) => void;
   onProgressChange: (currentTick: number, endTick: number) => void;
-  onDualChannelChange?: (isDual: boolean) => void;
+  onChannelLayoutChange?: (layout: MidiChannelLayout) => void;
   onMidiFileLoaded?: (midiFile: alphaTab.midi.MidiFile) => void;
   onMidiEventsPlayed?: (events: alphaTab.midi.MidiEvent[], isCountingIn: boolean) => void;
   onMetronomeClick?: (beatIndex: number, isCountIn: boolean) => void;
@@ -91,7 +100,17 @@ interface HighlightBox {
   w: number;
   h: number;
   kind: 'rh' | 'lh' | 'note';
+  trackIndex: number;
   isPrimary: boolean;
+}
+
+function resolveRenderTrackIndexes(
+  trackCount: number,
+  mode: ScoreViewMode,
+): number[] | 'all' {
+  if (trackCount <= 1 || mode === 'all') return 'all';
+  const clamped = Math.max(0, Math.min(mode, trackCount - 1));
+  return [clamped];
 }
 
 function applyThemeResources(settings: alphaTab.Settings, theme: ThemeMode): void {
@@ -144,8 +163,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     tempoRate,
     masterVolume,
     volumeToast,
-    muteRh,
-    muteLh,
+    tracks,
+    scoreViewMode,
+    activeTrackIndex,
+    trackMixes,
     muteInternalSynth,
     countInEnabled,
     metronomeEnabled,
@@ -164,13 +185,15 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onDismissIosMuteHint,
     onLayoutModeChange,
     onScoreScaleChange,
+    onScoreViewModeChange,
+    onToggleTrackMute,
     onSelectFromScore,
     onDoubleTapFromScore,
     onPlaybackBeatsChange,
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
-    onDualChannelChange,
+    onChannelLayoutChange,
     onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
@@ -182,9 +205,14 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
   const hostRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
 
-  const isDualChannelRef = useRef(false);
-  const muteStateRef = useRef({ muteRh, muteLh, muteInternalSynth });
-  muteStateRef.current = { muteRh, muteLh, muteInternalSynth };
+  const channelLayoutRef = useRef<MidiChannelLayout | null>(null);
+  const mixStateRef = useRef({ trackMixes, muteInternalSynth });
+  mixStateRef.current = { trackMixes, muteInternalSynth };
+
+  const scoreViewModeRef = useRef<ScoreViewMode>(scoreViewMode);
+  scoreViewModeRef.current = scoreViewMode;
+  const tracksCountRef = useRef<number>(tracks.length);
+  tracksCountRef.current = tracks.length;
 
   const countInEnabledRef = useRef(countInEnabled);
   countInEnabledRef.current = countInEnabled;
@@ -211,7 +239,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
-    onDualChannelChange,
+    onChannelLayoutChange,
     onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
@@ -224,7 +252,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerStateChange,
     onPlayerReadyChange,
     onProgressChange,
-    onDualChannelChange,
+    onChannelLayoutChange,
     onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
@@ -298,7 +326,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     settings.notation.elements.set(alphaTab.NotationElement.ScoreMusic, false);
     settings.notation.elements.set(alphaTab.NotationElement.ScoreWordsAndMusic, false);
     settings.notation.elements.set(alphaTab.NotationElement.ScoreCopyright, false);
-    settings.notation.elements.set(alphaTab.NotationElement.TrackNames, false);
+    settings.notation.elements.set(
+      alphaTab.NotationElement.TrackNames,
+      tracksCountRef.current > 1 && scoreViewModeRef.current === 'all',
+    );
     applyThemeResources(settings, theme);
 
     settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
@@ -356,13 +387,20 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       api.playbackSpeed = tempoRateRef.current;
       api.masterVolume = masterVolumeRef.current;
       applyPlayerMidiFilterAndCountIn(api);
-      applyHandMuteState(
+      applyTrackMixState(
         api,
-        isDualChannelRef.current,
-        muteStateRef.current.muteRh,
-        muteStateRef.current.muteLh,
-        muteStateRef.current.muteInternalSynth,
+        channelLayoutRef.current,
+        mixStateRef.current.trackMixes,
+        mixStateRef.current.muteInternalSynth,
       );
+      queueMicrotask(() => {
+        applyTrackMixState(
+          api,
+          channelLayoutRef.current,
+          mixStateRef.current.trackMixes,
+          mixStateRef.current.muteInternalSynth,
+        );
+      });
       callbacksRef.current.onPlayerReadyChange(true);
     });
 
@@ -372,11 +410,12 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
     api.midiLoad.on((midiFile) => {
       if (api.score) {
-        isDualChannelRef.current = patchMidiFileForDualHand(midiFile, api.score, api.settings);
+        const layout = patchMidiFileForTracks(midiFile, api.score, api.settings);
+        channelLayoutRef.current = layout;
+        callbacksRef.current.onChannelLayoutChange?.(layout);
       } else {
-        isDualChannelRef.current = false;
+        channelLayoutRef.current = null;
       }
-      callbacksRef.current.onDualChannelChange?.(isDualChannelRef.current);
       callbacksRef.current.onMidiFileLoaded?.(midiFile);
     });
 
@@ -384,12 +423,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       api.playbackSpeed = tempoRateRef.current;
       api.masterVolume = masterVolumeRef.current;
       applyPlayerMidiFilterAndCountIn(api);
-      applyHandMuteState(
+      applyTrackMixState(
         api,
-        isDualChannelRef.current,
-        muteStateRef.current.muteRh,
-        muteStateRef.current.muteLh,
-        muteStateRef.current.muteInternalSynth,
+        channelLayoutRef.current,
+        mixStateRef.current.trackMixes,
+        mixStateRef.current.muteInternalSynth,
       );
       applyLoopToApi(api, loopRangeRef.current, syncIndexRef.current);
       lastPlayedTickRef.current = args.currentTick;
@@ -509,7 +547,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
     if (validAlphaTex) {
       lastLoadedTexRef.current = validAlphaTex;
-      api.tex(validAlphaTex);
+      api.tex(validAlphaTex, resolveRenderTrackIndexes(tracksCountRef.current, scoreViewModeRef.current));
     }
 
     return () => {
@@ -526,8 +564,32 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     const api = apiRef.current;
     if (!api || !validAlphaTex || validAlphaTex === lastLoadedTexRef.current) return;
     lastLoadedTexRef.current = validAlphaTex;
-    api.tex(validAlphaTex);
+    const showNames = tracksCountRef.current > 1 && scoreViewModeRef.current === 'all';
+    if (api.settings.notation.elements.get(alphaTab.NotationElement.TrackNames) !== showNames) {
+      api.settings.notation.elements.set(alphaTab.NotationElement.TrackNames, showNames);
+      api.updateSettings();
+    }
+    api.tex(validAlphaTex, resolveRenderTrackIndexes(tracksCountRef.current, scoreViewModeRef.current));
   }, [validAlphaTex]);
+
+  // Switch between Full Score ('all') and individual Part View without interrupting playback/MIDI
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api || !api.score) return;
+    const trackCount = api.score.tracks.length;
+    const showNames = trackCount > 1 && scoreViewMode === 'all';
+    if (api.settings.notation.elements.get(alphaTab.NotationElement.TrackNames) !== showNames) {
+      api.settings.notation.elements.set(alphaTab.NotationElement.TrackNames, showNames);
+      api.updateSettings();
+    }
+    const targetTracks =
+      trackCount <= 1 || scoreViewMode === 'all'
+        ? [...api.score.tracks]
+        : [api.score.tracks[Math.max(0, Math.min(scoreViewMode, trackCount - 1))]].filter(Boolean);
+    if (targetTracks.length > 0) {
+      api.renderTracks(targetTracks);
+    }
+  }, [scoreViewMode, tracks.length]);
 
   // Update display settings (layoutMode, scoreScale, theme)
   useEffect(() => {
@@ -566,16 +628,15 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     api.masterVolume = masterVolume;
   }, [masterVolume]);
 
-  // Live RH / LH / external MIDI Out mute state
+  // Live multi-track / RH-LH / external MIDI Out mute & volume state
   useEffect(() => {
-    applyHandMuteState(
+    applyTrackMixState(
       apiRef.current,
-      isDualChannelRef.current,
-      muteRh,
-      muteLh,
+      channelLayoutRef.current,
+      trackMixes,
       muteInternalSynth,
     );
-  }, [muteRh, muteLh, muteInternalSynth]);
+  }, [trackMixes, muteInternalSynth]);
 
   // Live count-in setting (tiny non-zero triggers alphaTab's count-in bar without Bank-128 audio)
   useEffect(() => {
@@ -640,6 +701,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       }
       const isPrimary = bKey === selection.primaryBeatKey;
       const staffIdx = modelBeat.voice.bar.staff.index;
+      const trackIdx = modelBeat.voice.bar.staff.track.index;
       const box: HighlightBox = {
         id: `beat-${bKey}`,
         x: offsetX + minX - 4,
@@ -647,10 +709,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         w: Math.max(22, maxX - minX + 8),
         h: Math.max(26, maxY - minY + 8),
         kind: staffIdx === 1 ? 'lh' : 'rh',
+        trackIndex: trackIdx,
         isPrimary,
       };
       boxes.push(box);
-      if (isPrimary || !primaryBounds) {
+      if (isPrimary || (!primaryBounds && trackIdx === activeTrackIndex)) {
         primaryBounds = { x: box.x, y: box.y, w: box.w, h: box.h };
       }
 
@@ -667,6 +730,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
             w: nh.w + 8,
             h: nh.h + 8,
             kind: 'note',
+            trackIndex: trackIdx,
             isPrimary: true,
           });
         }
@@ -702,7 +766,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         }
       }
     }
-  }, [selection, renderTick, layoutMode]);
+  }, [selection, renderTick, layoutMode, activeTrackIndex]);
 
   useImperativeHandle(
     ref,
@@ -742,9 +806,9 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         if (!api || isPlayingRef.current) return;
         api.tickPosition = tick;
       },
-      auditionPitches(midiKeys: number[], durationMs?: number) {
+      auditionPitches(midiKeys: number[], durationMs?: number, programOverride?: number) {
         maybeShowIosHint();
-        auditionMidiNotes(apiRef.current, midiKeys, durationMs);
+        auditionMidiNotes(apiRef.current, midiKeys, durationMs, 96, programOverride);
       },
       auditionPiano() {
         maybeShowIosHint();
@@ -835,71 +899,132 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
   return (
     <div className="score-pane">
-      {/* Floating quick controls */}
+      {/* Unified top score toolbar: multi-part track pills (left) + status badges & layout/zoom (right) */}
       <div className="score-floating-bar">
-        {sfLoading && <span className="score-badge loading">音源加载中…</span>}
-        {renderError && (
-          <span className="score-badge warn" title={renderError}>
-            渲染异常: {renderError.slice(0, 48)}
-          </span>
-        )}
-        {hasSyntaxError && (
-          <span className="score-badge warn" title="语法暂有错误，当前保留上一版可用五线谱">
-            语法错误 · 保留上次谱面
-          </span>
-        )}
-        {loopRange && (
-          <span className="score-badge loop">
-            循环 {loopRange.startBar + 1}–{loopRange.endBar + 1} 小节
-          </span>
-        )}
-        {midiOutActiveLabel && (
-          <span className="score-badge midi" title={`正在由外接 MIDI 设备发声：${midiOutActiveLabel}`}>
-            MIDI · {midiOutActiveLabel}
-          </span>
-        )}
-        {waitModeBadge && (
-          <span
-            className={`score-badge wait ${waitWaiting ? 'is-waiting' : ''} ${waitHasWrong ? 'is-error' : ''}`}
-            title="互动等待模式已开启"
+        {tracks.length > 1 && (
+          <div
+            className="score-track-pills"
+            role="toolbar"
+            aria-label="多声部视图与发声切换"
           >
-            {waitModeBadge}
-          </span>
+            <button
+              type="button"
+              className={`track-view-chip ${scoreViewMode === 'all' ? 'is-active' : ''}`}
+              onClick={() => onScoreViewModeChange('all')}
+              title="同时查看全部声部总谱"
+            >
+              <Layers size={12} />
+              <span>总谱</span>
+            </button>
+            {tracks.map((t) => {
+              const mix = getEffectiveTrackMix(trackMixes, t.index);
+              const isAllMuted = mix.muted || (t.isTwoHandPiano && mix.muteRh && mix.muteLh);
+              const isPartialMuted = !isAllMuted && t.isTwoHandPiano && (mix.muteRh || mix.muteLh);
+              const isViewing = scoreViewMode === t.index;
+              const isFocusedInAll = scoreViewMode === 'all' && activeTrackIndex === t.index;
+              return (
+                <div
+                  key={t.index}
+                  className={`track-pill ${isViewing ? 'is-viewing' : ''} ${
+                    isFocusedInAll ? 'is-focused' : ''
+                  } ${isAllMuted ? 'is-muted' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="track-pill-main"
+                    onClick={() => onScoreViewModeChange(t.index)}
+                    title={`只看「${t.name}」分谱，并设为键盘/等待模式焦点`}
+                  >
+                    {isFocusedInAll && <i className="track-focus-dot" aria-hidden="true" />}
+                    <span className="track-pill-name">{t.name}</span>
+                    {isPartialMuted && (
+                      <span className="track-pill-sub">{mix.muteRh ? '播左' : '播右'}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className={`track-pill-mute ${isAllMuted ? 'is-muted' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleTrackMute(t.index);
+                    }}
+                    aria-pressed={!isAllMuted}
+                    title={isAllMuted ? `开启「${t.name}」发声` : `静音「${t.name}」`}
+                    aria-label={isAllMuted ? `开启 ${t.name} 发声` : `静音 ${t.name}`}
+                  >
+                    {isAllMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         )}
-        <div className="score-mini-group">
-          <button
-            type="button"
-            className="mini-icon-btn"
-            onClick={() => onLayoutModeChange(layoutMode === 'page' ? 'horizontal' : 'page')}
-            title={layoutMode === 'page' ? '切换单行横向滚动' : '切换竖向多行排版'}
-            aria-label="切换五线谱排版模式"
-          >
-            {layoutMode === 'page' ? <LayoutList size={14} /> : <Columns2 size={14} />}
-            <span>{layoutMode === 'page' ? '多行' : '横向'}</span>
-          </button>
-          {!isEditMode && (
-            <>
-              <button
-                type="button"
-                className="mini-icon-btn"
-                onClick={() => adjustScale(-0.1)}
-                title="缩小五线谱"
-                aria-label="缩小五线谱"
-              >
-                <Minus size={14} />
-              </button>
-              <span className="scale-readout">{Math.round(scoreScale * 100)}%</span>
-              <button
-                type="button"
-                className="mini-icon-btn"
-                onClick={() => adjustScale(0.1)}
-                title="放大五线谱"
-                aria-label="放大五线谱"
-              >
-                <Plus size={14} />
-              </button>
-            </>
+
+        <div className="score-floating-right">
+          {sfLoading && <span className="score-badge loading">音源加载中…</span>}
+          {renderError && (
+            <span className="score-badge warn" title={renderError}>
+              渲染异常: {renderError.slice(0, 48)}
+            </span>
           )}
+          {hasSyntaxError && (
+            <span className="score-badge warn" title="语法暂有错误，当前保留上一版可用五线谱">
+              语法错误 · 保留上次谱面
+            </span>
+          )}
+          {loopRange && (
+            <span className="score-badge loop">
+              循环 {loopRange.startBar + 1}–{loopRange.endBar + 1} 小节
+            </span>
+          )}
+          {midiOutActiveLabel && (
+            <span className="score-badge midi" title={`正在由外接 MIDI 设备发声：${midiOutActiveLabel}`}>
+              MIDI · {midiOutActiveLabel}
+            </span>
+          )}
+          {waitModeBadge && (
+            <span
+              className={`score-badge wait ${waitWaiting ? 'is-waiting' : ''} ${waitHasWrong ? 'is-error' : ''}`}
+              title="互动等待模式已开启"
+            >
+              {waitModeBadge}
+            </span>
+          )}
+          <div className="score-mini-group">
+            <button
+              type="button"
+              className="mini-icon-btn"
+              onClick={() => onLayoutModeChange(layoutMode === 'page' ? 'horizontal' : 'page')}
+              title={layoutMode === 'page' ? '切换单行横向滚动' : '切换竖向多行排版'}
+              aria-label="切换五线谱排版模式"
+            >
+              {layoutMode === 'page' ? <LayoutList size={14} /> : <Columns2 size={14} />}
+              <span>{layoutMode === 'page' ? '多行' : '横向'}</span>
+            </button>
+            {!isEditMode && (
+              <>
+                <button
+                  type="button"
+                  className="mini-icon-btn"
+                  onClick={() => adjustScale(-0.1)}
+                  title="缩小五线谱"
+                  aria-label="缩小五线谱"
+                >
+                  <Minus size={14} />
+                </button>
+                <span className="scale-readout">{Math.round(scoreScale * 100)}%</span>
+                <button
+                  type="button"
+                  className="mini-icon-btn"
+                  onClick={() => adjustScale(0.1)}
+                  title="放大五线谱"
+                  aria-label="放大五线谱"
+                >
+                  <Plus size={14} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -947,8 +1072,9 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
           <div ref={hostRef} className="alphatab-host" />
           <div className="score-overlay" aria-hidden="true">
             {highlightBoxes.map((b) => {
+              const isActiveTrackBox = b.trackIndex === activeTrackIndex;
               const handWaitStatus: WaitHandVisualState =
-                waitSessionActive && (b.kind === 'rh' || b.kind === 'lh')
+                waitSessionActive && isActiveTrackBox && (b.kind === 'rh' || b.kind === 'lh')
                   ? b.kind === 'lh'
                     ? waitLhStatus
                     : waitRhStatus
@@ -967,7 +1093,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
                   key={b.id}
                   className={`score-hl score-hl-${b.kind} ${
                     isTargetBox ? 'is-primary' : 'is-companion'
-                  } ${waitCls}`}
+                  } ${!isActiveTrackBox ? 'is-other-track' : ''} ${waitCls}`}
                   style={{
                     transform: `translate3d(${b.x}px, ${b.y}px, 0)`,
                     width: `${b.w}px`,

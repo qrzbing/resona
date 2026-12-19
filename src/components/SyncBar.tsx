@@ -10,6 +10,7 @@ import {
 interface SyncBarProps {
   selection: ActiveSelection;
   isTwoHandPiano: boolean;
+  activeTrackName?: string | null;
   solfegeMode: SolfegeMode;
   followHand: FollowHandMode;
   canCloseEditor?: boolean;
@@ -28,6 +29,7 @@ const FOLLOW_LABEL: Record<FollowHandMode, string> = {
 export function SyncBar({
   selection,
   isTwoHandPiano,
+  activeTrackName = null,
   solfegeMode,
   followHand,
   canCloseEditor,
@@ -97,6 +99,7 @@ export function SyncBar({
       {/* Row 1: Note Info HUD */}
       <div className="note-hud">
         <div className="note-hud-main">
+          {activeTrackName && <span className="hud-chip track">{activeTrackName}</span>}
           {beat && (
             <span className="hud-chip bar">
               M{beat.barIndex + 1}

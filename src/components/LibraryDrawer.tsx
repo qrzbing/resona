@@ -89,6 +89,7 @@ interface LibraryDrawerProps {
   onClose: () => void;
   onSelectScore: (id: string) => void;
   onCreateBlank: () => void;
+  onCreateBlankDuet: () => void;
   onToggleFavorite: (id: string) => void;
   onShareScore: (score: ScoreRecord) => void;
   onDeleteScore: (id: string) => void;
@@ -173,6 +174,7 @@ export function LibraryDrawer({
   onClose,
   onSelectScore,
   onCreateBlank,
+  onCreateBlankDuet,
   onToggleFavorite,
   onShareScore,
   onDeleteScore,
@@ -1002,6 +1004,18 @@ export function LibraryDrawer({
                     >
                       <FilePlus2 size={14} />
                       <span>新建空白谱</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-btn-sm"
+                      onClick={() => {
+                        onCreateBlankDuet();
+                        onClose();
+                      }}
+                      title="新建包含 Piano 1 与 Piano 2 的双钢琴联弹模板"
+                    >
+                      <FilePlus2 size={14} />
+                      <span>新建双钢琴</span>
                     </button>
                     <button
                       type="button"

@@ -22,6 +22,7 @@ interface MidiDrawerProps {
   snapshot: MidiSnapshot;
   midiPrefs: MidiPrefs;
   isTwoHandPiano: boolean;
+  multiTrackLabel?: string | null;
   waitModeEnabled: boolean;
   waitHandMode: WaitHandMode;
   waitPlanSummary: string;
@@ -59,6 +60,7 @@ export function MidiDrawer({
   snapshot,
   midiPrefs,
   isTwoHandPiano,
+  multiTrackLabel = null,
   waitModeEnabled,
   waitHandMode,
   waitPlanSummary,
@@ -305,6 +307,15 @@ export function MidiDrawer({
                     <Sparkles size={12} />
                     <span>
                       已匹配 Roland SuperNATURAL 主钢琴通道（Ch 4），不覆盖面板所选音色
+                    </span>
+                  </div>
+                )}
+
+                {multiTrackLabel && (
+                  <div className="midi-hint-pill is-ok">
+                    <Music size={12} />
+                    <span>
+                      多声部模式：外接电钢自动播放所有未静音的旋律声部；当前等待焦点「{multiTrackLabel}」
                     </span>
                   </div>
                 )}

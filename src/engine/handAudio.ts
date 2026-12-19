@@ -1,72 +1,351 @@
 import * as alphaTab from '@coderline/alphatab';
+import type { TrackMixState } from '../types';
 
 export const RH_CHANNELS = [0, 1] as const;
 export const LH_CHANNELS = [2, 3] as const;
+export const PERCUSSION_CHANNEL = 9;
 export const ALPHATAB_METRONOME_CHANNEL = 16;
 
+export const DEFAULT_TRACK_MIX: TrackMixState = {
+  muted: false,
+  muteRh: false,
+  muteLh: false,
+  volume: 1,
+};
+
+export interface TrackChannelGroup {
+  trackIndex: number;
+  name: string;
+  isTwoHand: boolean;
+  isPercussion: boolean;
+  rhChannels: number[];
+  lhChannels: number[];
+  allChannels: number[];
+}
+
+export interface MidiChannelLayout {
+  tracks: TrackChannelGroup[];
+  allPlayableChannels: number[];
+  metronomeChannel: number;
+  isDualChannel: boolean;
+}
+
+export function getEffectiveTrackMix(
+  trackMixes: Record<number, TrackMixState>,
+  trackIndex: number,
+): TrackMixState {
+  const m = trackMixes[trackIndex];
+  if (!m) return DEFAULT_TRACK_MIX;
+  return {
+    muted: Boolean(m.muted),
+    muteRh: Boolean(m.muteRh),
+    muteLh: Boolean(m.muteLh),
+    volume: typeof m.volume === 'number' && Number.isFinite(m.volume) ? m.volume : 1,
+  };
+}
+
 /**
- * Clones a 1-track, 2-staff piano score into a temporary 2-track score so that
- * Right Hand (staff 0 -> channels 0/1) and Left Hand (staff 1 -> channels 2/3)
- * get independent MIDI channels, enabling live mid-playback RH/LH mute/solo
- * while keeping the rendered grand-staff brace intact.
+ * Computes exact muted MIDI channels from the current multi-track mixer state.
  */
-export function buildDualChannelPianoMidi(
+export function computeMutedChannels(
+  layout: MidiChannelLayout | null,
+  trackMixes: Record<number, TrackMixState>,
+): number[] {
+  if (!layout) return [];
+  const muted = new Set<number>();
+  for (const group of layout.tracks) {
+    const mix = getEffectiveTrackMix(trackMixes, group.trackIndex);
+    if (mix.muted) {
+      for (const ch of group.allChannels) muted.add(ch);
+      continue;
+    }
+    if (group.isTwoHand) {
+      if (mix.muteRh) {
+        for (const ch of group.rhChannels) muted.add(ch);
+      }
+      if (mix.muteLh) {
+        for (const ch of group.lhChannels) muted.add(ch);
+      }
+    }
+  }
+  return Array.from(muted).sort((a, b) => a - b);
+}
+
+/**
+ * Computes exact per-channel volume multipliers (0..1) from the current mixer state.
+ */
+export function computeChannelVolumes(
+  layout: MidiChannelLayout | null,
+  trackMixes: Record<number, TrackMixState>,
+): Record<number, number> {
+  const out: Record<number, number> = {};
+  if (!layout) return out;
+  for (const group of layout.tracks) {
+    const mix = getEffectiveTrackMix(trackMixes, group.trackIndex);
+    const vol = Math.max(0, Math.min(1, mix.volume));
+    for (const ch of group.allChannels) {
+      out[ch] = vol;
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes which MIDI channels should sound as accompaniment during Wait Mode:
+ * - Never includes the player's target hand(s) on `targetTrackIndex`
+ * - Includes the non-target hand of `targetTrackIndex` (if two-hand & unmuted)
+ * - Includes all unmuted channels of every other track (e.g. Piano 2 while practicing Piano 1)
+ */
+export function computeWaitAccompanimentChannels(
+  layout: MidiChannelLayout | null,
+  trackMixes: Record<number, TrackMixState>,
+  targetTrackIndex: number,
+  effectiveHand: 'rh' | 'lh' | 'both',
+): number[] {
+  if (!layout) return [];
+  const acc = new Set<number>();
+  for (const group of layout.tracks) {
+    const mix = getEffectiveTrackMix(trackMixes, group.trackIndex);
+    if (group.trackIndex === targetTrackIndex) {
+      if (!group.isTwoHand || mix.muted) continue;
+      if (effectiveHand === 'rh' && !mix.muteLh) {
+        for (const ch of group.lhChannels) acc.add(ch);
+      } else if (effectiveHand === 'lh' && !mix.muteRh) {
+        for (const ch of group.rhChannels) acc.add(ch);
+      }
+      continue;
+    }
+
+    // Other tracks (e.g. Piano 2, Strings, etc.)
+    if (mix.muted) continue;
+    if (group.isTwoHand) {
+      if (!mix.muteRh) {
+        for (const ch of group.rhChannels) acc.add(ch);
+      }
+      if (!mix.muteLh) {
+        for (const ch of group.lhChannels) acc.add(ch);
+      }
+    } else {
+      for (const ch of group.allChannels) acc.add(ch);
+    }
+  }
+  return Array.from(acc).sort((a, b) => a - b);
+}
+
+interface BuiltMultiTrackResult {
+  midiFile: alphaTab.midi.MidiFile;
+  layout: MidiChannelLayout;
+}
+
+function nextMelodicChannel(cursor: { value: number }): number {
+  if (cursor.value === PERCUSSION_CHANNEL) {
+    cursor.value += 1;
+  }
+  const ch = cursor.value;
+  cursor.value += 1;
+  return ch;
+}
+
+/**
+ * Clones a score (single-track or multi-track) into an internal playback score where
+ * every two-hand piano track (2+ staves, non-percussion) is split into independent RH
+ * and LH MIDI channels while keeping each track isolated from the others.
+ *
+ * Single-track 2-staff piano scores receive exact channels RH=[0,1], LH=[2,3]
+ * (100% backward compatible).
+ */
+export function buildMultiTrackPianoMidi(
   score: alphaTab.model.Score,
   settings: alphaTab.Settings,
-): alphaTab.midi.MidiFile | null {
-  if (score.tracks.length !== 1 || score.tracks[0].staves.length < 2) {
-    return null;
-  }
+): BuiltMultiTrackResult | null {
+  if (score.tracks.length === 0) return null;
 
   try {
     const raw = alphaTab.model.JsonConverter.scoreToJsObject(score);
     const cloned = alphaTab.model.JsonConverter.jsObjectToScore(raw, settings);
-    const origTrack = cloned.tracks[0];
-    if (!origTrack || origTrack.staves.length < 2) return null;
+    if (cloned.tracks.length === 0) return null;
 
-    const staves = [...origTrack.staves];
-    const baseProgram = origTrack.playbackInfo.program;
-    const baseVolume = origTrack.playbackInfo.volume;
-    const baseBalance = origTrack.playbackInfo.balance;
+    const origTracks = [...cloned.tracks];
+    const rebuiltTracks: alphaTab.model.Track[] = [];
+    const channelCursor = { value: 0 };
 
-    // Keep staff 0 on Track 0 (channels 0/1)
-    origTrack.staves = [staves[0]];
-    staves[0].track = origTrack;
-    staves[0].index = 0;
-    origTrack.playbackInfo.primaryChannel = RH_CHANNELS[0];
-    origTrack.playbackInfo.secondaryChannel = RH_CHANNELS[1];
+    type PendingGroup = {
+      trackIndex: number;
+      name: string;
+      isTwoHand: boolean;
+      isPercussion: boolean;
+      rhTrack: alphaTab.model.Track;
+      lhTrack: alphaTab.model.Track | null;
+    };
+    const pendingGroups: PendingGroup[] = [];
 
-    // Move remaining staves (staff 1 = Left Hand) to Track 1 (channels 2/3)
-    const lhTrack = new alphaTab.model.Track();
-    lhTrack.name = `${origTrack.name} LH`;
-    lhTrack.shortName = 'LH';
-    lhTrack.playbackInfo.program = baseProgram;
-    lhTrack.playbackInfo.volume = baseVolume;
-    lhTrack.playbackInfo.balance = baseBalance;
-    lhTrack.playbackInfo.primaryChannel = LH_CHANNELS[0];
-    lhTrack.playbackInfo.secondaryChannel = LH_CHANNELS[1];
-    lhTrack.playbackInfo.isMute = false;
-    lhTrack.playbackInfo.isSolo = false;
+    for (let ti = 0; ti < origTracks.length; ti++) {
+      const origTrack = origTracks[ti];
+      const isPercussion = Boolean(origTrack.isPercussion);
+      const trackName = (origTrack.name || origTrack.shortName || `声部 ${ti + 1}`).trim();
 
-    for (let i = 1; i < staves.length; i++) {
-      const s = staves[i];
-      s.track = lhTrack;
-      s.index = i - 1;
-      lhTrack.staves.push(s);
+      if (!isPercussion && origTrack.staves.length >= 2) {
+        const staves = [...origTrack.staves];
+        const baseProgram = origTrack.playbackInfo.program;
+        const baseVolume = origTrack.playbackInfo.volume;
+        const baseBalance = origTrack.playbackInfo.balance;
+
+        // Staff 0 -> RH sub-track
+        origTrack.staves = [staves[0]];
+        staves[0].track = origTrack;
+        staves[0].index = 0;
+        origTrack.playbackInfo.primaryChannel = nextMelodicChannel(channelCursor);
+        origTrack.playbackInfo.secondaryChannel = nextMelodicChannel(channelCursor);
+        origTrack.playbackInfo.isMute = false;
+        origTrack.playbackInfo.isSolo = false;
+
+        // Remaining staves (staff 1+) -> LH sub-track
+        const lhTrack = new alphaTab.model.Track();
+        lhTrack.name = `${trackName} LH`;
+        lhTrack.shortName = 'LH';
+        lhTrack.playbackInfo.program = baseProgram;
+        lhTrack.playbackInfo.volume = baseVolume;
+        lhTrack.playbackInfo.balance = baseBalance;
+        lhTrack.playbackInfo.primaryChannel = nextMelodicChannel(channelCursor);
+        lhTrack.playbackInfo.secondaryChannel = nextMelodicChannel(channelCursor);
+        lhTrack.playbackInfo.isMute = false;
+        lhTrack.playbackInfo.isSolo = false;
+
+        for (let si = 1; si < staves.length; si++) {
+          const s = staves[si];
+          s.track = lhTrack;
+          s.index = si - 1;
+          lhTrack.staves.push(s);
+        }
+
+        rebuiltTracks.push(origTrack, lhTrack);
+        pendingGroups.push({
+          trackIndex: ti,
+          name: trackName,
+          isTwoHand: true,
+          isPercussion: false,
+          rhTrack: origTrack,
+          lhTrack,
+        });
+      } else {
+        if (isPercussion) {
+          origTrack.playbackInfo.primaryChannel = PERCUSSION_CHANNEL;
+          origTrack.playbackInfo.secondaryChannel = PERCUSSION_CHANNEL;
+        } else {
+          origTrack.playbackInfo.primaryChannel = nextMelodicChannel(channelCursor);
+          origTrack.playbackInfo.secondaryChannel = nextMelodicChannel(channelCursor);
+        }
+        origTrack.playbackInfo.isMute = false;
+        origTrack.playbackInfo.isSolo = false;
+        rebuiltTracks.push(origTrack);
+        pendingGroups.push({
+          trackIndex: ti,
+          name: trackName,
+          isTwoHand: false,
+          isPercussion,
+          rhTrack: origTrack,
+          lhTrack: null,
+        });
+      }
     }
 
-    cloned.addTrack(lhTrack);
+    cloned.tracks = [];
+    for (const t of rebuiltTracks) {
+      cloned.addTrack(t);
+    }
     cloned.finish(settings);
 
     const midiFile = new alphaTab.midi.MidiFile();
     const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
     const generator = new alphaTab.midi.MidiFileGenerator(cloned, settings, handler);
     generator.generate();
-    return midiFile;
+
+    const groups: TrackChannelGroup[] = [];
+    const allPlayableSet = new Set<number>();
+
+    for (const pg of pendingGroups) {
+      const rhChannels = Array.from(
+        new Set([pg.rhTrack.playbackInfo.primaryChannel, pg.rhTrack.playbackInfo.secondaryChannel]),
+      ).sort((a, b) => a - b);
+      const lhChannels = pg.lhTrack
+        ? Array.from(
+            new Set([
+              pg.lhTrack.playbackInfo.primaryChannel,
+              pg.lhTrack.playbackInfo.secondaryChannel,
+            ]),
+          ).sort((a, b) => a - b)
+        : [];
+      const allChannels = Array.from(new Set([...rhChannels, ...lhChannels])).sort((a, b) => a - b);
+      for (const ch of allChannels) allPlayableSet.add(ch);
+      groups.push({
+        trackIndex: pg.trackIndex,
+        name: pg.name,
+        isTwoHand: pg.isTwoHand,
+        isPercussion: pg.isPercussion,
+        rhChannels,
+        lhChannels,
+        allChannels,
+      });
+    }
+
+    let maxChannel = 0;
+    for (const ev of midiFile.events) {
+      const ch = (ev as { channel?: number }).channel;
+      if (typeof ch === 'number' && ch > maxChannel) {
+        maxChannel = ch;
+      }
+    }
+    for (const ch of allPlayableSet) {
+      if (ch > maxChannel) maxChannel = ch;
+    }
+
+    const layout: MidiChannelLayout = {
+      tracks: groups,
+      allPlayableChannels: Array.from(allPlayableSet).sort((a, b) => a - b),
+      metronomeChannel: maxChannel + 1,
+      isDualChannel: groups.some((g) => g.isTwoHand),
+    };
+
+    return { midiFile, layout };
   } catch (err) {
-    console.warn('[handAudio] Failed to build dual-channel MIDI:', err);
+    console.warn('[handAudio] Failed to build multi-track MIDI:', err);
     return null;
   }
+}
+
+/**
+ * Fallback channel layout directly from alphaTab's original Score (if cloning failed).
+ */
+export function buildFallbackChannelLayout(score: alphaTab.model.Score): MidiChannelLayout {
+  const groups: TrackChannelGroup[] = [];
+  const allPlayableSet = new Set<number>();
+  let maxCh = 0;
+
+  for (const t of score.tracks) {
+    const chs = Array.from(
+      new Set([t.playbackInfo.primaryChannel, t.playbackInfo.secondaryChannel]),
+    ).sort((a, b) => a - b);
+    for (const ch of chs) {
+      allPlayableSet.add(ch);
+      if (ch > maxCh) maxCh = ch;
+    }
+    groups.push({
+      trackIndex: t.index,
+      name: (t.name || t.shortName || `声部 ${t.index + 1}`).trim(),
+      isTwoHand: false,
+      isPercussion: Boolean(t.isPercussion),
+      rhChannels: chs,
+      lhChannels: [],
+      allChannels: chs,
+    });
+  }
+
+  return {
+    tracks: groups,
+    allPlayableChannels: Array.from(allPlayableSet).sort((a, b) => a - b),
+    metronomeChannel: maxCh + 1,
+    isDualChannel: false,
+  };
 }
 
 interface SustainSpan {
@@ -75,11 +354,14 @@ interface SustainSpan {
 }
 
 /**
- * Extracts global piano sustain pedal spans [downTick, upTick] from all staves
- * of the primary track (real piano right pedal sustains both RH and LH dampers).
+ * Extracts sustain pedal spans [downTick, upTick] from all staves of a single track
+ * (each piano in a multi-piano score owns its own independent sustain pedal!).
  */
-function extractSustainPedalSpans(score: alphaTab.model.Score): SustainSpan[] {
-  const track = score.tracks[0];
+function extractSustainPedalSpansForTrack(
+  score: alphaTab.model.Score,
+  trackIndex: number,
+): SustainSpan[] {
+  const track = score.tracks[trackIndex];
   if (!track || score.masterBars.length === 0) return [];
 
   const barStarts: number[] = [];
@@ -142,18 +424,34 @@ function extractSustainPedalSpans(score: alphaTab.model.Score): SustainSpan[] {
 }
 
 /**
- * Applies realistic acoustic piano sustain pedal to an alphaTab MidiFile.
+ * Applies realistic acoustic piano sustain pedal to an alphaTab MidiFile per track.
  * Because alphaTab's built-in TinySoundFont ignores MIDI CC64 (HoldPedal), we extend
- * NoteOff ticks for any note released inside a [Ped. ... *] span up to the pedal release
- * tick (clamped safely before any re-strike of the same pitch on the same channel).
- * We also append standard MIDI CC64 events for spec completeness.
+ * NoteOff ticks for any note released inside its own track's [Ped. ... *] span up to
+ * the pedal release tick (clamped safely before any re-strike of the same pitch on the
+ * same channel), and also append standard MIDI CC64 events for spec completeness.
  */
 export function applySustainPedalToMidi(
   midiFile: alphaTab.midi.MidiFile,
   score: alphaTab.model.Score,
+  layout: MidiChannelLayout,
 ): boolean {
-  const spans = extractSustainPedalSpans(score);
-  if (spans.length === 0) return false;
+  // Collect sustain spans mapped by channel so Piano 1's pedal never sustains Piano 2!
+  const spansByChannel = new Map<number, SustainSpan[]>();
+  const pedalEmitTargets: Array<{ channels: number[]; spans: SustainSpan[] }> = [];
+  let anySpans = false;
+
+  for (const group of layout.tracks) {
+    if (group.isPercussion) continue;
+    const spans = extractSustainPedalSpansForTrack(score, group.trackIndex);
+    if (spans.length === 0) continue;
+    anySpans = true;
+    for (const ch of group.allChannels) {
+      spansByChannel.set(ch, spans);
+    }
+    pedalEmitTargets.push({ channels: group.allChannels, spans });
+  }
+
+  if (!anySpans) return false;
 
   const NOTE_ON = alphaTab.midi.MidiEventType.NoteOn;
   const NOTE_OFF = alphaTab.midi.MidiEventType.NoteOff;
@@ -162,6 +460,7 @@ export function applySustainPedalToMidi(
   type NotePair = {
     onEv: alphaTab.midi.NoteOnEvent;
     offEv: alphaTab.midi.NoteOffEvent;
+    channel: number;
   };
   const pairsByKey = new Map<string, NotePair[]>();
   const openByKey = new Map<string, alphaTab.midi.NoteOnEvent[]>();
@@ -189,7 +488,7 @@ export function applySustainPedalToMidi(
           list = [];
           pairsByKey.set(k, list);
         }
-        list.push({ onEv, offEv });
+        list.push({ onEv, offEv, channel: offEv.channel });
       }
     }
   }
@@ -197,13 +496,13 @@ export function applySustainPedalToMidi(
   let modified = false;
   for (const list of pairsByKey.values()) {
     for (let i = 0; i < list.length; i++) {
-      const { onEv, offEv } = list[i];
+      const { onEv, offEv, channel } = list[i];
+      const spans = spansByChannel.get(channel);
+      if (!spans || spans.length === 0) continue;
+
       const tOn = onEv.tick;
       const tOff = offEv.tick;
 
-      // Find a sustain span covering the note's release.
-      // Exclude a note from an earlier bar whose NoteOff coincides with a fresh re-pedal start
-      // (tOn < sp.startTick - 24 && tOff <= sp.startTick), so harmony changes cleanly at barlines.
       let targetOff = tOff;
       for (const sp of spans) {
         if (sp.startTick > tOff) break;
@@ -224,27 +523,30 @@ export function applySustainPedalToMidi(
     }
   }
 
-  // Emit CC64 ControlChange markers too for spec fidelity
-  for (const ch of activeChannels) {
-    for (const sp of spans) {
-      midiFile.events.push(
-        new alphaTab.midi.ControlChangeEvent(
-          0,
-          sp.startTick,
-          ch,
-          alphaTab.midi.ControllerType.HoldPedal,
-          127,
-        ),
-      );
-      midiFile.events.push(
-        new alphaTab.midi.ControlChangeEvent(
-          0,
-          sp.endTick,
-          ch,
-          alphaTab.midi.ControllerType.HoldPedal,
-          0,
-        ),
-      );
+  // Emit CC64 ControlChange markers for each active channel of tracks that have pedals
+  for (const target of pedalEmitTargets) {
+    for (const ch of target.channels) {
+      if (!activeChannels.has(ch)) continue;
+      for (const sp of target.spans) {
+        midiFile.events.push(
+          new alphaTab.midi.ControlChangeEvent(
+            0,
+            sp.startTick,
+            ch,
+            alphaTab.midi.ControllerType.HoldPedal,
+            127,
+          ),
+        );
+        midiFile.events.push(
+          new alphaTab.midi.ControlChangeEvent(
+            0,
+            sp.endTick,
+            ch,
+            alphaTab.midi.ControllerType.HoldPedal,
+            0,
+          ),
+        );
+      }
     }
   }
 
@@ -270,44 +572,40 @@ export function applySustainPedalToMidi(
   }
 
   midiFile.events.sort((a, b) => a.tick - b.tick || orderWeight(a.command) - orderWeight(b.command));
-  return modified || spans.length > 0;
+  return modified || anySpans;
 }
 
 /**
  * Replaces the events of alphaTab's generated MidiFile in-place (during api.midiLoad)
- * so alphaTab loads our dual-channel MIDI (plus realistic sustain pedal extension)
- * without triggering recursive loads.
+ * so alphaTab loads our multi-track / per-hand channel-isolated MIDI (plus independent
+ * per-piano sustain pedal extension) without triggering recursive loads.
  */
-export function patchMidiFileForDualHand(
+export function patchMidiFileForTracks(
   targetMidi: alphaTab.midi.MidiFile,
   score: alphaTab.model.Score,
   settings: alphaTab.Settings,
-): boolean {
-  const dual = buildDualChannelPianoMidi(score, settings);
-  if (dual) {
-    applySustainPedalToMidi(dual, score);
-    targetMidi.division = dual.division;
-    targetMidi.events.splice(0, targetMidi.events.length, ...dual.events);
-    return true;
+): MidiChannelLayout {
+  const built = buildMultiTrackPianoMidi(score, settings);
+  if (built) {
+    applySustainPedalToMidi(built.midiFile, score, built.layout);
+    targetMidi.division = built.midiFile.division;
+    targetMidi.events.splice(0, targetMidi.events.length, ...built.midiFile.events);
+    return built.layout;
   }
-  // Single-staff score: still apply sustain pedal if present
-  applySustainPedalToMidi(targetMidi, score);
-  return false;
+  const fallback = buildFallbackChannelLayout(score);
+  applySustainPedalToMidi(targetMidi, score, fallback);
+  return fallback;
 }
 
 /**
- * Applies live RH / LH mute states to alphaTab's synthesizer channels
- * without interrupting ongoing playback. When external MIDI Out is active,
- * mutes all internal score channels (0..3) while keeping alphaTab's playback
- * clock and `midiEventsPlayed` stream running. Always mutes alphaTab's internal
- * SoundFont metronome channel (16) so our Web Audio woodblock clicker has sole
- * control regardless of whether the loaded SoundFont has Bank 128 percussion.
+ * Applies live per-track and per-hand mute + volume states to alphaTab's synthesizer
+ * channels without interrupting ongoing playback. When external MIDI Out is active,
+ * mutes all internal score channels while keeping alphaTab's clock & midiEventsPlayed running.
  */
-export function applyHandMuteState(
+export function applyTrackMixState(
   api: alphaTab.AlphaTabApi | null,
-  isDualChannel: boolean,
-  muteRh: boolean,
-  muteLh: boolean,
+  layout: MidiChannelLayout | null,
+  trackMixes: Record<number, TrackMixState>,
   muteAllInternal = false,
 ): void {
   const player = api?.player;
@@ -315,34 +613,49 @@ export function applyHandMuteState(
 
   // Keep alphaTab's Bank-128 SoundFont metronome muted (we synthesize crisp clicks via Web Audio)
   player.setChannelMute(ALPHATAB_METRONOME_CHANNEL, true);
-
-  if (muteAllInternal) {
-    for (const ch of RH_CHANNELS) {
-      player.setChannelVolume(ch, 1);
-      player.setChannelMute(ch, true);
-    }
-    for (const ch of LH_CHANNELS) {
-      player.setChannelVolume(ch, 1);
-      player.setChannelMute(ch, true);
-    }
-    return;
+  if (layout) {
+    player.setChannelMute(layout.metronomeChannel, true);
   }
 
-  if (!isDualChannel) {
-    for (const ch of RH_CHANNELS) {
-      player.setChannelVolume(ch, 1);
-      player.setChannelMute(ch, false);
+  if (!layout) {
+    if (muteAllInternal) {
+      for (const ch of [...RH_CHANNELS, ...LH_CHANNELS]) {
+        player.setChannelVolume(ch, 1);
+        player.setChannelMute(ch, true);
+      }
     }
     return;
   }
 
-  for (const ch of RH_CHANNELS) {
-    player.setChannelVolume(ch, 1);
-    player.setChannelMute(ch, muteRh);
-  }
-  for (const ch of LH_CHANNELS) {
-    player.setChannelVolume(ch, 1);
-    player.setChannelMute(ch, muteLh);
+  for (const group of layout.tracks) {
+    const mix = getEffectiveTrackMix(trackMixes, group.trackIndex);
+    const vol = Math.max(0, Math.min(1, mix.volume));
+
+    if (muteAllInternal) {
+      for (const ch of group.allChannels) {
+        player.setChannelVolume(ch, vol);
+        player.setChannelMute(ch, true);
+      }
+      continue;
+    }
+
+    if (group.isTwoHand) {
+      const rhMuted = mix.muted || mix.muteRh;
+      const lhMuted = mix.muted || mix.muteLh;
+      for (const ch of group.rhChannels) {
+        player.setChannelVolume(ch, vol);
+        player.setChannelMute(ch, rhMuted);
+      }
+      for (const ch of group.lhChannels) {
+        player.setChannelVolume(ch, vol);
+        player.setChannelMute(ch, lhMuted);
+      }
+    } else {
+      for (const ch of group.allChannels) {
+        player.setChannelVolume(ch, vol);
+        player.setChannelMute(ch, mix.muted);
+      }
+    }
   }
 }
 
@@ -365,6 +678,7 @@ export function auditionMidiNotes(
   midiKeys: number[],
   durationMs = 520,
   velocity = 96,
+  programOverride?: number,
 ): void {
   const player = api?.player;
   if (!player || !api?.isReadyForPlayback || midiKeys.length === 0) return;
@@ -380,7 +694,10 @@ export function auditionMidiNotes(
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi);
   const tempo = 120; // 1 quarter = 500ms = 960 ticks
   const ticks = Math.max(240, Math.round((durationMs / 500) * 960));
-  const program = api.score?.tracks[0]?.playbackInfo?.program ?? 0;
+  const program =
+    typeof programOverride === 'number' && Number.isFinite(programOverride)
+      ? programOverride
+      : (api.score?.tracks[0]?.playbackInfo?.program ?? 0);
 
   handler.addTempo(0, tempo);
   handler.addProgramChange(0, 0, 0, program);

@@ -3,6 +3,7 @@ import type {
   BeatSyncEntry,
   DiagnosticItem,
   NoteSyncEntry,
+  ScoreTrackInfo,
   SyncIndex,
   TimelineStep,
 } from '../types';
@@ -228,13 +229,13 @@ function buildSyncIndexFromAst(
 
       const masterBar = bar.masterBar;
       const barStartTick = masterBar.start;
-      const barStaffKey = `${bar.index}:${staff.index}`;
+      const barStaffKey = `${track.index}:${bar.index}:${staff.index}`;
       let barStaffList = beatsByBarStaff.get(barStaffKey);
       if (!barStaffList) {
         barStaffList = [];
         beatsByBarStaff.set(barStaffKey, barStaffList);
       }
-      const barStaffVoiceKey = `${bar.index}:${staff.index}:${voice.index}`;
+      const barStaffVoiceKey = `${track.index}:${bar.index}:${staff.index}:${voice.index}`;
       let barStaffVoiceList = beatsByBarStaffVoice.get(barStaffVoiceKey);
       if (!barStaffVoiceList) {
         barStaffVoiceList = [];
@@ -369,7 +370,10 @@ function buildSyncIndexFromAst(
   const timeline = Array.from(stepMap.values()).sort((a, b) => a.absoluteTick - b.absoluteTick);
   timeline.forEach((step, idx) => {
     step.index = idx;
-    step.beats.sort((a, b) => a.staffIndex - b.staffIndex || a.voiceIndex - b.voiceIndex);
+    step.beats.sort(
+      (a, b) =>
+        a.trackIndex - b.trackIndex || a.staffIndex - b.staffIndex || a.voiceIndex - b.voiceIndex,
+    );
   });
 
   const barStartTicks: number[] = [];
@@ -385,12 +389,32 @@ function buildSyncIndexFromAst(
     barEndTicks.push(end);
   }
 
+  const tracks: ScoreTrackInfo[] = score.tracks.map((t, idx) => {
+    const rawName = (t.name || '').trim();
+    const rawShort = (t.shortName || '').trim();
+    const fallbackName = score.tracks.length > 1 ? `声部 ${idx + 1}` : 'Piano';
+    const name = rawName || rawShort || fallbackName;
+    const shortName = rawShort || rawName || (score.tracks.length > 1 ? `P${idx + 1}` : 'Piano');
+    const isPercussion = Boolean(t.isPercussion);
+    const tStaffCount = t.staves.length;
+    return {
+      index: t.index,
+      name,
+      shortName,
+      staffCount: tStaffCount,
+      isTwoHandPiano: !isPercussion && tStaffCount >= 2,
+      isPercussion,
+      program: t.playbackInfo?.program ?? 0,
+    };
+  });
+
   const staffCount = score.tracks[0]?.staves.length ?? 0;
-  const isTwoHandPiano = score.tracks.length === 1 && staffCount >= 2;
+  const isTwoHandPiano = score.tracks.length === 1 && Boolean(tracks[0]?.isTwoHandPiano);
 
   return {
     isTwoHandPiano,
     trackCount: score.tracks.length,
+    tracks,
     staffCount,
     barCount: score.masterBars.length,
     beatByKey,
@@ -464,7 +488,7 @@ function findBeatInVoiceList(
 }
 
 /**
- * Find all beats sounding across every voice on `staffIndex` at `(barIndex, tickInBar)`.
+ * Find all beats sounding across every voice on `(trackIndex, staffIndex)` at `(barIndex, tickInBar)`.
  * Returns one beat per active voice (exact onset first, else sustained covering beat).
  */
 export function findCompanionBeats(
@@ -472,8 +496,9 @@ export function findCompanionBeats(
   barIndex: number,
   staffIndex: number,
   tickInBar: number,
+  trackIndex = 0,
 ): BeatSyncEntry[] {
-  const all = index.beatsByBarStaff.get(`${barIndex}:${staffIndex}`);
+  const all = index.beatsByBarStaff.get(`${trackIndex}:${barIndex}:${staffIndex}`);
   if (!all || all.length === 0) return [];
 
   const voiceIds = new Set<number>();
@@ -482,7 +507,7 @@ export function findCompanionBeats(
   const sortedVoices = Array.from(voiceIds).sort((a, b) => a - b);
   const results: BeatSyncEntry[] = [];
   for (const v of sortedVoices) {
-    const vList = index.beatsByBarStaffVoice.get(`${barIndex}:${staffIndex}:${v}`);
+    const vList = index.beatsByBarStaffVoice.get(`${trackIndex}:${barIndex}:${staffIndex}:${v}`);
     if (!vList || vList.length === 0) continue;
     const hit = findBeatInVoiceList(vList, tickInBar);
     if (hit) results.push(hit);
@@ -491,7 +516,7 @@ export function findCompanionBeats(
 }
 
 /**
- * Find the primary beat sounding on `staffIndex` at `(barIndex, tickInBar)`.
+ * Find the primary beat sounding on `(trackIndex, staffIndex)` at `(barIndex, tickInBar)`.
  * Prefers a non-rest voice when multiple voices exist.
  */
 export function findCompanionBeat(
@@ -499,8 +524,9 @@ export function findCompanionBeat(
   barIndex: number,
   staffIndex: number,
   tickInBar: number,
+  trackIndex = 0,
 ): BeatSyncEntry | null {
-  const beats = findCompanionBeats(index, barIndex, staffIndex, tickInBar);
+  const beats = findCompanionBeats(index, barIndex, staffIndex, tickInBar, trackIndex);
   if (beats.length === 0) return null;
   return beats.find((b) => !b.isRest && b.notes.length > 0) ?? beats[0];
 }

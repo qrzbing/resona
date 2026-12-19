@@ -5,6 +5,7 @@ import SCORE_RONDEAU from '../../scores/花与剑的轮舞.atex?raw';
 import SCORE_ORDER_IN_CHAOS from '../../scores/方寸颠倒.atex?raw';
 import SCORE_WIND_FAREWELL from '../../scores/风息的离别诗.atex?raw';
 import SCORE_TRIUMPH_ICE from '../../scores/冰湖上的凯旋礼.atex?raw';
+import SCORE_CANON_TWO_PIANOS from '../../scores/卡农_双钢琴.atex?raw';
 
 const PRESET_BASE_TIME = 1797613800000; // 2026-12-19, descending updatedAt preserves default display order
 
@@ -79,6 +80,18 @@ export const PRESET_SCORES: ScoreRecord[] = [
     createdAt: PRESET_BASE_TIME + 1000,
     updatedAt: PRESET_BASE_TIME + 1000,
   },
+  {
+    id: 'preset-canon-two-pianos',
+    presetKey: 'canon-two-pianos-v1',
+    title: '卡农 · 双钢琴联弹 (Canon in D · Two Pianos)',
+    alphaTex: SCORE_CANON_TWO_PIANOS.trim(),
+    notesMarkdown:
+      '## 双钢琴 / 多声部玩法指南\n\n- **切换视图**：点击五线谱顶部的 `总谱`、`Piano 1`、`Piano 2` 可随时在双钢琴总谱与单人分谱间切换。\n- **一键静音 / 独奏**：点声部芯片右侧的喇叭图标，或展开底部「声部与等待」面板调节各钢琴音量、独奏或左右手单独静音。\n- **互动等待合奏**：在「声部与等待」中将 `Piano 1` 静音、保留 `Piano 2` 发声并开启等待模式，即可由 Resona 扮演第二钢琴伴奏，等你弹对第一钢琴每个和弦后再同步推进。',
+    sourceFileName: '卡农_双钢琴.atex',
+    isPreset: true,
+    createdAt: PRESET_BASE_TIME + 500,
+    updatedAt: PRESET_BASE_TIME + 500,
+  },
 ];
 
 export const BLANK_SCORE_TEMPLATE = `\\title "新建钢琴练习"
@@ -97,3 +110,34 @@ export const BLANK_SCORE_TEMPLATE = `\\title "新建钢琴练习"
   \\clef F4
 
   :1 C3 | G2 |`;
+
+export const BLANK_DUET_TEMPLATE = `\\title "新建双钢琴合奏"
+\\tempo 84
+\\track ("Piano 1" "P1")
+  \\instrument acousticgrandpiano
+  \\staff {score}
+  \\tuning piano
+  \\clef G2
+  \\ts (4 4)
+
+  E5.4{ch "C"} F5.4 G5.4 A5.4 | G5.2 E5.2 |
+
+  \\staff {score}
+  \\tuning piano
+  \\clef F4
+
+  (C4 E4).2{spd spe} (C4 G4).2{spd spe} | (B3 G4).1{spd spe} |
+
+\\track ("Piano 2" "P2")
+  \\instrument acousticgrandpiano
+  \\staff {score}
+  \\tuning piano
+  \\clef G2
+
+  C4.8 G4.8 E4.8 G4.8 C4.8 G4.8 E4.8 G4.8 | B3.8 G4.8 D4.8 G4.8 B3.8 G4.8 D4.8 G4.8 |
+
+  \\staff {score}
+  \\tuning piano
+  \\clef F4
+
+  C3.1{spd spe} | G2.1{spd spe} |`;

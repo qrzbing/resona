@@ -1,6 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
 import type { MidiSustainMode } from '../types';
-import { LH_CHANNELS, RH_CHANNELS } from './handAudio';
+import { ALPHATAB_METRONOME_CHANNEL, PERCUSSION_CHANNEL } from './handAudio';
 
 export interface MidiPortInfo {
   id: string;
@@ -25,9 +25,8 @@ export interface MidiOutputConfig {
   channel: number; // 1..16
   velocityScale: number; // 0.3..1.2
   sustainMode: MidiSustainMode;
-  muteRh: boolean;
-  muteLh: boolean;
-  isDualChannel: boolean;
+  mutedSourceChannels: number[];
+  metronomeChannel?: number;
 }
 
 export interface MidiInputConfig {
@@ -46,9 +45,6 @@ const ROLAND_SUPERNATURAL_RE =
 
 const VIRTUAL_LOOPBACK_RE =
   /midi\s*through|through\s*port|microsoft\s+gs\s+wavetable|virtual\s+raw\s*midi|loopback/i;
-
-const RH_CHANNEL_SET = new Set<number>(RH_CHANNELS);
-const LH_CHANNEL_SET = new Set<number>(LH_CHANNELS);
 
 export function isWebMidiSupported(): boolean {
   return (
@@ -116,10 +112,10 @@ export class WebMidiController {
     channel: 1,
     velocityScale: 0.85,
     sustainMode: 'note-extend',
-    muteRh: false,
-    muteLh: false,
-    isDualChannel: false,
+    mutedSourceChannels: [],
+    metronomeChannel: ALPHATAB_METRONOME_CHANNEL,
   };
+  private mutedChannelSet = new Set<number>();
 
   private inConfig: MidiInputConfig = {
     enabled: true,
@@ -234,18 +230,22 @@ export class WebMidiController {
 
   setOutputConfig(next: MidiOutputConfig): void {
     const prev = this.outConfig;
+    const prevMuted = this.mutedChannelSet;
+    const nextMuted = new Set<number>(next.mutedSourceChannels);
+
     const channelOrDeviceChanged =
       prev.deviceId !== next.deviceId || prev.channel !== next.channel || (prev.enabled && !next.enabled);
 
     if (channelOrDeviceChanged) {
       this.releaseAllTrackedNotes();
     } else if (prev.enabled && next.enabled) {
-      // Mid-playback hand mute toggled: immediately release sustaining notes of newly muted hand
-      if (!prev.muteRh && next.muteRh && next.isDualChannel) {
-        this.releaseSourceChannels(RH_CHANNELS);
+      // Mid-playback track/hand mute toggled: immediately release sustaining notes of newly muted channels
+      const newlyMuted: number[] = [];
+      for (const ch of nextMuted) {
+        if (!prevMuted.has(ch)) newlyMuted.push(ch);
       }
-      if (!prev.muteLh && next.muteLh && next.isDualChannel) {
-        this.releaseSourceChannels(LH_CHANNELS);
+      if (newlyMuted.length > 0) {
+        this.releaseSourceChannels(newlyMuted);
       }
       if (prev.sustainMode === 'cc64' && next.sustainMode === 'note-extend') {
         this.releaseTrackedSustain();
@@ -253,6 +253,7 @@ export class WebMidiController {
     }
 
     this.outConfig = { ...next };
+    this.mutedChannelSet = nextMuted;
   }
 
   setInputConfig(next: MidiInputConfig): void {
@@ -338,18 +339,21 @@ export class WebMidiController {
     }
   }
 
-  private isSourceChannelMuted(srcChannel: number): boolean {
-    if (!this.outConfig.isDualChannel) {
-      return this.outConfig.muteRh && this.outConfig.muteLh;
-    }
-    if (RH_CHANNEL_SET.has(srcChannel)) return this.outConfig.muteRh;
-    if (LH_CHANNEL_SET.has(srcChannel)) return this.outConfig.muteLh;
+  private isSourceChannelIgnored(srcChannel: number, outChannelIdx: number): boolean {
+    const metroCh = this.outConfig.metronomeChannel ?? ALPHATAB_METRONOME_CHANNEL;
+    if (srcChannel === metroCh || srcChannel === ALPHATAB_METRONOME_CHANNEL) return true;
+    // Never forward GM percussion drum keys onto a melodic digital piano channel
+    if (srcChannel === PERCUSSION_CHANNEL && outChannelIdx !== PERCUSSION_CHANNEL) return true;
     return false;
+  }
+
+  private isSourceChannelMuted(srcChannel: number): boolean {
+    return this.mutedChannelSet.has(srcChannel);
   }
 
   /**
    * Processes chronological alphaTab MIDI events during playback and forwards
-   * unmuted hand events to the connected external digital piano / MIDI Output.
+   * unmuted track/hand events to the connected external digital piano / MIDI Output.
    */
   handlePlaybackMidiEvents(events: alphaTab.midi.MidiEvent[]): void {
     const port = this.getActiveOutputPort();
@@ -363,13 +367,13 @@ export class WebMidiController {
     const NOTE_OFF = alphaTab.midi.MidiEventType.NoteOff;
     const CC = alphaTab.midi.MidiEventType.ControlChange;
 
-    // Deduplicate identical CC64 events emitted across channels 0/1/2/3 in the same tick batch
+    // Deduplicate identical CC64 events emitted across channels in the same tick batch
     let lastCc64Val: number | null = null;
 
     for (const ev of events) {
       if (ev.type === NOTE_ON) {
         const noteEv = ev as alphaTab.midi.NoteOnEvent;
-        if (noteEv.channel >= 15) continue; // never forward alphaTab's internal metronome channel
+        if (this.isSourceChannelIgnored(noteEv.channel, outChannelIdx)) continue;
         if (this.isSourceChannelMuted(noteEv.channel)) continue;
         if (noteEv.noteVelocity <= 0) {
           this.sendTrackedNoteOff(port, noteEv.channel, noteEv.noteKey);
@@ -379,11 +383,11 @@ export class WebMidiController {
         }
       } else if (ev.type === NOTE_OFF) {
         const noteEv = ev as alphaTab.midi.NoteOffEvent;
-        if (noteEv.channel >= 15) continue;
+        if (this.isSourceChannelIgnored(noteEv.channel, outChannelIdx)) continue;
         this.sendTrackedNoteOff(port, noteEv.channel, noteEv.noteKey);
       } else if (ev.type === CC && allowCc64) {
         const ccEv = ev as alphaTab.midi.ControlChangeEvent;
-        if (ccEv.channel >= 15) continue;
+        if (this.isSourceChannelIgnored(ccEv.channel, outChannelIdx)) continue;
         if (ccEv.controller !== 64) continue;
         if (this.isSourceChannelMuted(ccEv.channel)) continue;
         const val = clampMidiByte(ccEv.value);

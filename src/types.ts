@@ -215,17 +215,37 @@ export interface TimelineStep {
   beats: BeatSyncEntry[];
 }
 
+export interface ScoreTrackInfo {
+  index: number;
+  name: string;
+  shortName: string;
+  staffCount: number;
+  isTwoHandPiano: boolean;
+  isPercussion: boolean;
+  program: number;
+}
+
+export interface TrackMixState {
+  muted: boolean;
+  muteRh: boolean;
+  muteLh: boolean;
+  volume: number; // 0..1
+}
+
+export type ScoreViewMode = 'all' | number;
+
 export interface SyncIndex {
   isTwoHandPiano: boolean;
   trackCount: number;
+  tracks: ScoreTrackInfo[];
   staffCount: number;
   barCount: number;
   beatByKey: Map<string, BeatSyncEntry>;
   noteByKey: Map<string, NoteSyncEntry>;
   beatsByOffset: BeatSyncEntry[];
   notesByOffset: NoteSyncEntry[];
-  beatsByBarStaff: Map<string, BeatSyncEntry[]>;
-  beatsByBarStaffVoice: Map<string, BeatSyncEntry[]>;
+  beatsByBarStaff: Map<string, BeatSyncEntry[]>; // `${trackIndex}:${barIndex}:${staffIndex}`
+  beatsByBarStaffVoice: Map<string, BeatSyncEntry[]>; // `${trackIndex}:${barIndex}:${staffIndex}:${voiceIndex}`
   timeline: TimelineStep[];
   barStartTicks: number[];
   barEndTicks: number[];

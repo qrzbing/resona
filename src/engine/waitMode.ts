@@ -1,6 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
-import type { LoopRange, SyncIndex, TimelineStep, WaitHandMode } from '../types';
-import { LH_CHANNELS, RH_CHANNELS } from './handAudio';
+import type { LoopRange, ScoreTrackInfo, SyncIndex, TimelineStep, TrackMixState, WaitHandMode } from '../types';
+import { getEffectiveTrackMix } from './handAudio';
 
 export type EffectiveWaitHand = 'rh' | 'lh' | 'both';
 export type WaitModePhase = 'idle' | 'count-in' | 'playing' | 'waiting' | 'finished';
@@ -52,10 +52,10 @@ export const IDLE_WAIT_SNAPSHOT: WaitModeSnapshot = {
 };
 
 export interface WaitModeConfig {
+  targetTrackIndex: number;
+  targetTrackIsTwoHand: boolean;
   effectiveHand: EffectiveWaitHand;
-  isDualChannel: boolean;
-  muteRh: boolean;
-  muteLh: boolean;
+  accompanimentChannels: number[];
   tempoRate: number;
   countInEnabled: boolean;
   metronomeEnabled: boolean;
@@ -97,24 +97,24 @@ interface MetronomePoint {
   beatIndex: number;
 }
 
-const RH_CH_SET = new Set<number>(RH_CHANNELS);
-const LH_CH_SET = new Set<number>(LH_CHANNELS);
 const WRONG_FLASH_MS = 520;
 const JUST_MATCHED_FLASH_MS = 240;
 const BOUNCE_GUARD_MS = 38;
 
 /**
- * Resolves which hand(s) Wait Mode waits for, cleanly coupling with the bottom bar's
- * RH / LH mute buttons when set to `'auto'`.
+ * Resolves which hand(s) Wait Mode waits for on the active track, cleanly coupling
+ * with the track/hand mute controls when set to `'auto'`.
  */
 export function resolveEffectiveWaitHand(
   mode: WaitHandMode,
-  isTwoHandPiano: boolean,
+  isTwoHandTrack: boolean,
   muteRh: boolean,
   muteLh: boolean,
+  trackMuted = false,
 ): EffectiveWaitHand {
-  if (!isTwoHandPiano) return 'rh';
+  if (!isTwoHandTrack) return 'rh';
   if (mode !== 'auto') return mode;
+  if (trackMuted) return 'both';
   if (muteRh && !muteLh) return 'rh';
   if (muteLh && !muteRh) return 'lh';
   if (muteRh && muteLh) return 'both';
@@ -122,34 +122,73 @@ export function resolveEffectiveWaitHand(
 }
 
 /**
- * Human-readable Chinese badges summarizing what the pianist plays vs what PianoBoard accompanies.
+ * Human-readable Chinese badges summarizing what the pianist plays vs what Resona accompanies
+ * (supports both single-piano scores and multi-piano / multi-part ensemble scores).
  */
 export function describeWaitModePlan(
   effectiveHand: EffectiveWaitHand,
-  isTwoHandPiano: boolean,
-  muteRh: boolean,
-  muteLh: boolean,
+  tracks: ScoreTrackInfo[],
+  targetTrackIndex: number,
+  trackMixes: Record<number, TrackMixState>,
 ): { handLabel: string; accompanimentLabel: string; compactLabel: string } {
-  if (!isTwoHandPiano) {
-    return { handLabel: '练单谱', accompanimentLabel: '无伴奏', compactLabel: '练单谱' };
+  const isMultiTrack = tracks.length > 1;
+  const target = tracks[targetTrackIndex] ?? tracks[0];
+  const isTwoHand = Boolean(target?.isTwoHandPiano);
+  const targetMix = getEffectiveTrackMix(trackMixes, targetTrackIndex);
+
+  if (!isMultiTrack) {
+    if (!isTwoHand) {
+      return { handLabel: '练单谱', accompanimentLabel: '无伴奏', compactLabel: '练单谱' };
+    }
+    if (effectiveHand === 'rh') {
+      const acc = targetMix.muted || targetMix.muteLh ? '静音伴奏' : '左手伴奏';
+      return { handLabel: '练右手', accompanimentLabel: acc, compactLabel: '练右手' };
+    }
+    if (effectiveHand === 'lh') {
+      const acc = targetMix.muted || targetMix.muteRh ? '静音伴奏' : '右手伴奏';
+      return { handLabel: '练左手', accompanimentLabel: acc, compactLabel: '练左手' };
+    }
+    return { handLabel: '练双手', accompanimentLabel: '纯互动跟弹', compactLabel: '练双手' };
   }
-  if (effectiveHand === 'rh') {
-    const acc = muteLh ? '静音伴奏' : '左手伴奏';
-    return { handLabel: '练右手', accompanimentLabel: acc, compactLabel: '练右手' };
+
+  const targetName = target?.shortName || target?.name || `声部 ${targetTrackIndex + 1}`;
+  const handPart = !isTwoHand
+    ? ''
+    : effectiveHand === 'rh'
+      ? '·右'
+      : effectiveHand === 'lh'
+        ? '·左'
+        : '·双手';
+  const handLabel = `练 ${targetName}${handPart}`;
+  const compactLabel = `${targetName}${handPart}`;
+
+  const accParts: string[] = [];
+  if (isTwoHand && !targetMix.muted) {
+    if (effectiveHand === 'rh' && !targetMix.muteLh) accParts.push('本轨左手');
+    if (effectiveHand === 'lh' && !targetMix.muteRh) accParts.push('本轨右手');
   }
-  if (effectiveHand === 'lh') {
-    const acc = muteRh ? '静音伴奏' : '右手伴奏';
-    return { handLabel: '练左手', accompanimentLabel: acc, compactLabel: '练左手' };
+  for (const t of tracks) {
+    if (t.index === targetTrackIndex) continue;
+    const m = getEffectiveTrackMix(trackMixes, t.index);
+    if (m.muted) continue;
+    if (t.isTwoHandPiano && m.muteRh && m.muteLh) continue;
+    accParts.push(t.shortName || t.name);
   }
-  return { handLabel: '练双手', accompanimentLabel: '纯互动跟弹', compactLabel: '练双手' };
+
+  const accompanimentLabel =
+    accParts.length > 0 ? `${accParts.slice(0, 2).join(' + ')}${accParts.length > 2 ? ' 等' : ''} 伴奏` : '无伴奏';
+
+  return { handLabel, accompanimentLabel, compactLabel };
 }
 
 /**
- * Extracts ordered target checkpoints (written non-tied onsets) for the chosen hand(s)
+ * Extracts ordered target checkpoints (written non-tied onsets) for the chosen track + hand(s)
  * within `[rangeStartTick, rangeEndTick)`.
  */
 export function extractWaitCheckpoints(
   syncIndex: SyncIndex,
+  targetTrackIndex: number,
+  targetTrackIsTwoHand: boolean,
   effectiveHand: EffectiveWaitHand,
   rangeStartTick: number,
   rangeEndTick: number,
@@ -160,8 +199,9 @@ export function extractWaitCheckpoints(
     const expectedRh = new Set<number>();
     const expectedLh = new Set<number>();
     for (const beat of step.beats) {
+      if (beat.trackIndex !== targetTrackIndex) continue;
       if (beat.isRest || beat.notes.length === 0) continue;
-      if (!syncIndex.isTwoHandPiano) {
+      if (!targetTrackIsTwoHand) {
         if (beat.staffIndex !== 0) continue;
         for (const note of beat.notes) {
           if (!note.isTieDestination && Number.isFinite(note.midi)) {
@@ -223,15 +263,16 @@ export class WaitModeController {
   private playableEvents: alphaTab.midi.MidiEvent[] = [];
 
   private config: WaitModeConfig = {
+    targetTrackIndex: 0,
+    targetTrackIsTwoHand: false,
     effectiveHand: 'rh',
-    isDualChannel: false,
-    muteRh: false,
-    muteLh: false,
+    accompanimentChannels: [],
     tempoRate: 1,
     countInEnabled: false,
     metronomeEnabled: false,
     loopRange: null,
   };
+  private accompanimentChannelSet = new Set<number>();
 
   private callbacks: WaitModeCallbacks;
 
@@ -329,11 +370,10 @@ export class WaitModeController {
             beatIndex: typeof mEv.metronomeNumerator === 'number' ? mEv.metronomeNumerator : 0,
           });
         } else if (ev.type === NOTE_ON || ev.type === NOTE_OFF) {
-          const nEv = ev as alphaTab.midi.NoteOnEvent;
-          if (nEv.channel < 15) playable.push(ev);
+          playable.push(ev);
         } else if (ev.type === CC) {
           const ccEv = ev as alphaTab.midi.ControlChangeEvent;
-          if (ccEv.channel < 15 && ccEv.controller === 64) playable.push(ev);
+          if (ccEv.controller === 64) playable.push(ev);
         }
       }
     }
@@ -365,24 +405,30 @@ export class WaitModeController {
 
   updateConfig(next: WaitModeConfig): void {
     const prev = this.config;
+    const trackChanged =
+      prev.targetTrackIndex !== next.targetTrackIndex ||
+      prev.targetTrackIsTwoHand !== next.targetTrackIsTwoHand;
     const handChanged = prev.effectiveHand !== next.effectiveHand;
-    const muteChanged = prev.muteRh !== next.muteRh || prev.muteLh !== next.muteLh;
+    const accChanged =
+      prev.accompanimentChannels.length !== next.accompanimentChannels.length ||
+      prev.accompanimentChannels.some((ch, idx) => ch !== next.accompanimentChannels[idx]);
     const loopChanged =
       prev.loopRange?.startBar !== next.loopRange?.startBar ||
       prev.loopRange?.endBar !== next.loopRange?.endBar;
 
     this.config = { ...next };
+    this.accompanimentChannelSet = new Set(next.accompanimentChannels);
 
     if (!this.active) {
       this.emitState();
       return;
     }
 
-    if (muteChanged || handChanged) {
+    if (accChanged || handChanged || trackChanged) {
       this.callbacks.onReleaseAccompaniment();
     }
 
-    if (handChanged || loopChanged) {
+    if (handChanged || trackChanged || loopChanged) {
       this.rebuildActivePlan(this.currentTick);
       this.emitState();
     }
@@ -698,6 +744,8 @@ export class WaitModeController {
 
     this.checkpoints = extractWaitCheckpoints(
       this.syncIndex,
+      this.config.targetTrackIndex,
+      this.config.targetTrackIsTwoHand,
       this.config.effectiveHand,
       startTick,
       endTick,
@@ -1000,21 +1048,11 @@ export class WaitModeController {
   }
 
   private hasActiveAccompaniment(): boolean {
-    if (!this.config.isDualChannel) return false;
-    if (this.config.effectiveHand === 'rh') return !this.config.muteLh;
-    if (this.config.effectiveHand === 'lh') return !this.config.muteRh;
-    return false;
+    return this.accompanimentChannelSet.size > 0;
   }
 
   private isAccompanimentChannel(channel: number): boolean {
-    if (!this.config.isDualChannel) return false;
-    if (this.config.effectiveHand === 'rh') {
-      return !this.config.muteLh && LH_CH_SET.has(channel);
-    }
-    if (this.config.effectiveHand === 'lh') {
-      return !this.config.muteRh && RH_CH_SET.has(channel);
-    }
-    return false;
+    return this.accompanimentChannelSet.has(channel);
   }
 
   private dispatchAccompanimentUpTo(tickLimit: number, inclusive: boolean): void {

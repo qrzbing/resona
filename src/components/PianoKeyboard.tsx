@@ -34,6 +34,8 @@ interface PianoKeyboardProps {
   keySignature: number;
   autoCenter: boolean;
   computerKeysEnabled: boolean;
+  activeTrackLabel?: string | null;
+  onCycleActiveTrack?: () => void;
   onToggleAutoCenter: () => void;
   onClose: () => void;
   onNoteOn: (midi: number, velocity?: number) => void;
@@ -146,6 +148,8 @@ export function PianoKeyboard({
   keySignature,
   autoCenter,
   computerKeysEnabled,
+  activeTrackLabel = null,
+  onCycleActiveTrack,
   onToggleAutoCenter,
   onClose,
   onNoteOn,
@@ -758,6 +762,16 @@ export function PianoKeyboard({
     <section className="piano-drawer" aria-label="虚拟钢琴键位条">
       <div className="piano-header">
         <div className="piano-legend">
+          {activeTrackLabel && (
+            <button
+              type="button"
+              className="kb-track-chip"
+              onClick={onCycleActiveTrack}
+              title={`当前琴键跟随声部：${activeTrackLabel}（点击切换下一个声部）`}
+            >
+              {activeTrackLabel}
+            </button>
+          )}
           {waitActive ? (
             waitFeedback?.effectiveHand === 'both' ? (
               <>
