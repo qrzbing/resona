@@ -1,4 +1,4 @@
-import { AudioWaveform, BookOpen, Edit3, Eye, FileText, Library, Moon, Sun } from 'lucide-react';
+import { AudioWaveform, BookOpen, Edit3, Eye, FileText, Library, Moon, Share2, Sun } from 'lucide-react';
 import type { EditorMode, ThemeMode } from '../types';
 
 interface TopBarProps {
@@ -8,9 +8,11 @@ interface TopBarProps {
   hasNotes: boolean;
   hasCustomSoundFont: boolean;
   activeSoundFontName: string;
+  isSharedPreview?: boolean;
   onOpenLibrary: () => void;
   onOpenSoundFonts: () => void;
   onOpenNotes: () => void;
+  onOpenShare: () => void;
   onToggleEditorMode: () => void;
   onToggleTheme: () => void;
 }
@@ -22,9 +24,11 @@ export function TopBar({
   hasNotes,
   hasCustomSoundFont,
   activeSoundFontName,
+  isSharedPreview = false,
   onOpenLibrary,
   onOpenSoundFonts,
   onOpenNotes,
+  onOpenShare,
   onToggleEditorMode,
   onToggleTheme,
 }: TopBarProps) {
@@ -38,6 +42,7 @@ export function TopBar({
       >
         <Library size={18} className="top-brand-icon" />
         <span className="top-title-text">{title}</span>
+        {isSharedPreview && <span className="top-preview-tag">链接预览</span>}
       </button>
 
       <div className="top-actions">
@@ -59,6 +64,16 @@ export function TopBar({
           aria-label="说明与指法笔记"
         >
           {hasNotes ? <BookOpen size={17} /> : <FileText size={17} />}
+        </button>
+
+        <button
+          type="button"
+          className="top-icon-btn"
+          onClick={onOpenShare}
+          title="分享当前曲谱链接"
+          aria-label="分享当前曲谱链接"
+        >
+          <Share2 size={16} />
         </button>
 
         <button

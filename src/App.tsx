@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Sparkles, X } from 'lucide-react';
+import { Check, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import type {
   ActiveSelection,
   BackupPayload,
@@ -50,6 +50,11 @@ import {
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
 import { LivePianoEngine } from './engine/livePianoAudio';
+import {
+  decodeScoreShareInput,
+  hasShareHash,
+  type ShareEncodingMode,
+} from './engine/shareLink';
 import { TopBar } from './components/TopBar';
 import { ScorePane, type ScorePaneHandle } from './components/ScorePane';
 import { SyncBar } from './components/SyncBar';
@@ -58,7 +63,21 @@ import { PianoKeyboard, type ActiveHandBeat } from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { NotesDrawer } from './components/NotesDrawer';
+import { ShareSheet } from './components/ShareSheet';
 import { SoundFontDrawer, type ActiveDownloadState } from './components/SoundFontDrawer';
+
+interface SharedPreviewState {
+  score: ScoreRecord;
+  mode: ShareEncodingMode;
+  presetId?: string;
+}
+
+function clearShareHashInUrl(): void {
+  if (typeof window === 'undefined') return;
+  if (hasShareHash(window.location.hash)) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
+}
 
 const EMPTY_SELECTION: ActiveSelection = {
   primaryBeatKey: null,
@@ -178,6 +197,17 @@ export function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [soundFontOpen, setSoundFontOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState<ScoreRecord | null>(null);
+  const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
+  const [shareBannerNotice, setShareBannerNotice] = useState<
+    null | { kind: 'saved' | 'error'; text: string }
+  >(null);
+  const shareNoticeTimerRef = useRef<number | null>(null);
+  const sharedPreviewRef = useRef<SharedPreviewState | null>(null);
+  sharedPreviewRef.current = sharedPreview;
+  const pendingShareHashRef = useRef<boolean>(
+    typeof window !== 'undefined' && hasShareHash(window.location.hash),
+  );
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [soundFontMetas, setSoundFontMetas] = useState<SoundFontMeta[]>([]);
   const [switchingSfId, setSwitchingSfId] = useState<string | null>(null);
@@ -214,6 +244,19 @@ export function App() {
   );
   activeScoreRef.current = activeScore;
 
+  const displayedScore = sharedPreview?.score ?? activeScore;
+
+  const matchingLocalScore = useMemo(() => {
+    if (!sharedPreview) return null;
+    const targetTex = sharedPreview.score.alphaTex.trim();
+    const targetNotes = sharedPreview.score.notesMarkdown.trim();
+    return (
+      scores.find(
+        (s) => s.alphaTex.trim() === targetTex && s.notesMarkdown.trim() === targetNotes,
+      ) ?? null
+    );
+  }, [sharedPreview, scores]);
+
   // Load IndexedDB library, cached soundfont metadata & user prefs asynchronously without blocking initial render
   useEffect(() => {
     let cancelled = false;
@@ -224,6 +267,10 @@ export function App() {
         setPrefs(dbPrefs);
         setSoundFontMetas(sfMetas);
         setPrefsLoaded(true);
+        // Do not clobber a shared link currently loading or being previewed
+        if (pendingShareHashRef.current || sharedPreviewRef.current) {
+          return;
+        }
         const initial =
           dbScores.find((s) => s.id === dbPrefs.activeScoreId) ?? dbScores[0] ?? PRESET_SCORES[0];
         if (initial && initial.alphaTex !== initialAlphaTex) {
@@ -705,45 +752,160 @@ export function App() {
     [activeSoundFontId, clearSfFeedback, playerReady, soundFontMetas, updatePrefs],
   );
 
-  // Switch active score
+  const showShareNotice = useCallback((kind: 'saved' | 'error', text: string, autoClearMs = 0) => {
+    setShareBannerNotice({ kind, text });
+    if (shareNoticeTimerRef.current) window.clearTimeout(shareNoticeTimerRef.current);
+    if (autoClearMs > 0) {
+      shareNoticeTimerRef.current = window.setTimeout(() => {
+        setShareBannerNotice(null);
+      }, autoClearMs);
+    }
+  }, []);
+
+  // Debounced live parse & autosave timers for draftAlphaTex edits
+  const parseTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  // Load a score into the active workspace without mutating saved library state
+  const applyScoreToWorkspace = useCallback((target: ScoreRecord) => {
+    if (parseTimerRef.current) {
+      window.clearTimeout(parseTimerRef.current);
+      parseTimerRef.current = null;
+    }
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    scoreRef.current?.stop();
+    setIsPlaying(false);
+    setLoopRange(null);
+    setMuteRh(false);
+    setMuteLh(false);
+    setEditorMode('read');
+
+    setDraftAlphaTex(target.alphaTex);
+    const parsed = parseAlphaTexWithSync(target.alphaTex);
+    setDiagnostics(parsed.diagnostics);
+    setHasSyntaxError(parsed.hasErrors);
+    if (parsed.syncIndex) {
+      setValidAlphaTex(target.alphaTex);
+      setSyncIndex(parsed.syncIndex);
+      const firstBeat = parsed.syncIndex.timeline[0]?.beats[0];
+      setSelection(
+        firstBeat
+          ? buildSelectionFromBeat(parsed.syncIndex, firstBeat, null, 'init')
+          : EMPTY_SELECTION,
+      );
+    } else {
+      setSelection(EMPTY_SELECTION);
+    }
+  }, []);
+
+  // Switch active local library score (exiting any shared preview)
   const selectScoreById = useCallback(
     (id: string, listOverride?: ScoreRecord[]) => {
       const targetList = listOverride ?? scores;
       const target = targetList.find((s) => s.id === id);
       if (!target) return;
 
-      scoreRef.current?.stop();
-      setIsPlaying(false);
-      setLoopRange(null);
-      setMuteRh(false);
-      setMuteLh(false);
-      setEditorMode('read');
-
-      updatePrefs({ activeScoreId: target.id });
-      setDraftAlphaTex(target.alphaTex);
-
-      const parsed = parseAlphaTexWithSync(target.alphaTex);
-      setDiagnostics(parsed.diagnostics);
-      setHasSyntaxError(parsed.hasErrors);
-      if (parsed.syncIndex) {
-        setValidAlphaTex(target.alphaTex);
-        setSyncIndex(parsed.syncIndex);
-        const firstBeat = parsed.syncIndex.timeline[0]?.beats[0];
-        setSelection(
-          firstBeat
-            ? buildSelectionFromBeat(parsed.syncIndex, firstBeat, null, 'init')
-            : EMPTY_SELECTION,
-        );
-      } else {
-        setSelection(EMPTY_SELECTION);
+      if (sharedPreviewRef.current) {
+        sharedPreviewRef.current = null;
+        setSharedPreview(null);
+        clearShareHashInUrl();
       }
+      updatePrefs({ activeScoreId: target.id });
+      applyScoreToWorkspace(target);
     },
-    [scores, updatePrefs],
+    [scores, updatePrefs, applyScoreToWorkspace],
   );
 
-  // Debounced live parse & autosave when user edits draftAlphaTex
-  const parseTimerRef = useRef<number | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
+  // Decode and enter shared-link preview mode (from URL hash or pasted share link)
+  const handleOpenShareLink = useCallback(
+    async (rawInput: string) => {
+      const decoded = await decodeScoreShareInput(rawInput);
+      const now = Date.now();
+      const previewScore: ScoreRecord = {
+        id: `shared-preview-${now}`,
+        title: decoded.title,
+        alphaTex: decoded.alphaTex,
+        notesMarkdown: decoded.notesMarkdown,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextPreview: SharedPreviewState = {
+        score: previewScore,
+        mode: decoded.mode,
+        presetId: decoded.presetId,
+      };
+      pendingShareHashRef.current = false;
+      sharedPreviewRef.current = nextPreview;
+      setSharedPreview(nextPreview);
+      setShareBannerNotice(null);
+      applyScoreToWorkspace(previewScore);
+    },
+    [applyScoreToWorkspace],
+  );
+
+  const handleExitSharedPreview = useCallback(() => {
+    sharedPreviewRef.current = null;
+    setSharedPreview(null);
+    setShareBannerNotice(null);
+    clearShareHashInUrl();
+    const fallback = activeScoreRef.current;
+    if (fallback) {
+      applyScoreToWorkspace(fallback);
+    }
+  }, [applyScoreToWorkspace]);
+
+  const handleSaveSharedPreview = useCallback(async () => {
+    const preview = sharedPreviewRef.current;
+    if (!preview) return;
+    const latestTex = draftAlphaTex;
+    const now = Date.now();
+    const saved: ScoreRecord = {
+      id: generateScoreId(),
+      title: extractAlphaTexTitle(latestTex) || preview.score.title.trim() || '分享曲谱',
+      alphaTex: latestTex,
+      notesMarkdown: preview.score.notesMarkdown,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await saveScore(saved);
+    const nextList = [saved, ...scores];
+    setScores(nextList);
+    sharedPreviewRef.current = null;
+    setSharedPreview(null);
+    clearShareHashInUrl();
+    updatePrefs({ activeScoreId: saved.id });
+    applyScoreToWorkspace(saved);
+    showShareNotice('saved', `已将「${saved.title}」保存到本地曲库`, 2800);
+  }, [draftAlphaTex, scores, updatePrefs, applyScoreToWorkspace, showShareNotice]);
+
+  // Decode initial URL hash share link and respond to subsequent hash changes
+  useEffect(() => {
+    let cancelled = false;
+    const tryDecodeCurrentHash = () => {
+      const hash = window.location.hash;
+      if (!hasShareHash(hash)) return;
+      pendingShareHashRef.current = true;
+      void handleOpenShareLink(hash).catch((err) => {
+        if (cancelled) return;
+        pendingShareHashRef.current = false;
+        const msg = err instanceof Error ? err.message : '分享链接解析失败';
+        showShareNotice('error', `${msg}，已显示本地曲库`);
+        if (!sharedPreviewRef.current && activeScoreRef.current) {
+          applyScoreToWorkspace(activeScoreRef.current);
+        }
+      });
+    };
+
+    tryDecodeCurrentHash();
+    window.addEventListener('hashchange', tryDecodeCurrentHash);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', tryDecodeCurrentHash);
+    };
+  }, [handleOpenShareLink, showShareNotice, applyScoreToWorkspace]);
 
   const handleDraftChange = useCallback(
     (nextText: string) => {
@@ -762,8 +924,25 @@ export function App() {
 
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        const current = activeScoreRef.current;
         const parsedTitle = extractAlphaTexTitle(nextText);
+        // While previewing a shared link, keep edits strictly in memory until user clicks Save
+        if (sharedPreviewRef.current) {
+          setSharedPreview((prev) => {
+            if (!prev) return prev;
+            const nextScore: ScoreRecord = {
+              ...prev.score,
+              alphaTex: nextText,
+              title: parsedTitle || prev.score.title,
+              updatedAt: Date.now(),
+            };
+            const updatedPreview = { ...prev, score: nextScore };
+            sharedPreviewRef.current = updatedPreview;
+            return updatedPreview;
+          });
+          return;
+        }
+
+        const current = activeScoreRef.current;
         if (!current) {
           const created: ScoreRecord = {
             id: generateScoreId(),
@@ -796,6 +975,7 @@ export function App() {
       if (parseTimerRef.current) window.clearTimeout(parseTimerRef.current);
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (volumeToastTimerRef.current) window.clearTimeout(volumeToastTimerRef.current);
+      if (shareNoticeTimerRef.current) window.clearTimeout(shareNoticeTimerRef.current);
     };
   }, []);
 
@@ -1025,7 +1205,9 @@ export function App() {
   // Read-mode keyboard shortcuts:
   // Space = Play/Pause, ArrowLeft/Right = Prev/Next bar, ArrowUp/Down = Volume (while playing)
   useEffect(() => {
-    if (editorMode !== 'read' || libraryOpen || notesOpen) return;
+    if (editorMode !== 'read' || libraryOpen || notesOpen || soundFontOpen || Boolean(shareTarget)) {
+      return;
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1072,7 +1254,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [editorMode, libraryOpen, notesOpen, isPlaying, handleStepBar, adjustVolume]);
+  }, [editorMode, libraryOpen, notesOpen, soundFontOpen, shareTarget, isPlaying, handleStepBar, adjustVolume]);
 
   // Draggable split divider between ScorePane and TextPane
   const handleSplitterPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1169,6 +1351,18 @@ export function App() {
   };
 
   const handleSaveNotes = (nextNotes: string) => {
+    if (sharedPreviewRef.current) {
+      setSharedPreview((prev) => {
+        if (!prev) return prev;
+        const nextPreview = {
+          ...prev,
+          score: { ...prev.score, notesMarkdown: nextNotes, updatedAt: Date.now() },
+        };
+        sharedPreviewRef.current = nextPreview;
+        return nextPreview;
+      });
+      return;
+    }
     const current = activeScoreRef.current;
     if (!current) return;
     const updated: ScoreRecord = { ...current, notesMarkdown: nextNotes, updatedAt: Date.now() };
@@ -1304,18 +1498,33 @@ export function App() {
   return (
     <div className="app-shell" style={rootStyle}>
       <TopBar
-        title={activeScore?.title ?? (extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard')}
+        title={displayedScore?.title ?? (extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard')}
         editorMode={editorMode}
         theme={prefs.theme}
-        hasNotes={Boolean(activeScore?.notesMarkdown?.trim())}
+        hasNotes={Boolean(displayedScore?.notesMarkdown?.trim())}
         hasCustomSoundFont={activeSoundFontId !== BUILTIN_SOUNDFONT_ID}
         activeSoundFontName={activeSoundFontName}
+        isSharedPreview={Boolean(sharedPreview)}
         onOpenLibrary={() => setLibraryOpen(true)}
         onOpenSoundFonts={() => {
           clearSfFeedback();
           setSoundFontOpen(true);
         }}
         onOpenNotes={() => setNotesOpen(true)}
+        onOpenShare={() => {
+          const base = displayedScore ?? {
+            id: 'draft',
+            title: extractAlphaTexTitle(draftAlphaTex) || 'PianoBoard 曲谱',
+            alphaTex: draftAlphaTex,
+            notesMarkdown: '',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          setShareTarget({
+            ...base,
+            alphaTex: draftAlphaTex,
+          });
+        }}
         onToggleEditorMode={() => {
           if (editorMode === 'read') {
             if (!prefs.editorVisible) updatePrefs({ editorVisible: true });
@@ -1326,6 +1535,86 @@ export function App() {
         }}
         onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
       />
+
+      {sharedPreview && (
+        <div className="share-preview-banner" role="status" aria-live="polite">
+          <div className="share-preview-banner-inner">
+            <span className="share-preview-banner-text">
+              <Link2 size={13} />
+              <span>
+                {matchingLocalScore
+                  ? `链接分享曲谱（曲库已有相同版本）`
+                  : `来自链接的分享曲谱 · 尚未存入本地曲库`}
+              </span>
+            </span>
+            <span className="share-preview-banner-actions">
+              {matchingLocalScore ? (
+                <>
+                  <button
+                    type="button"
+                    className="sf-banner-btn is-primary"
+                    onClick={() => selectScoreById(matchingLocalScore.id)}
+                  >
+                    打开曲库版
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-banner-btn"
+                    onClick={() => void handleSaveSharedPreview()}
+                  >
+                    另存副本
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="sf-banner-btn is-primary"
+                  onClick={() => void handleSaveSharedPreview()}
+                >
+                  保存到曲库
+                </button>
+              )}
+              <button
+                type="button"
+                className="sf-banner-btn"
+                onClick={handleExitSharedPreview}
+                title="退出分享预览，返回原曲"
+                aria-label="退出分享预览"
+              >
+                <X size={13} />
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!sharedPreview && shareBannerNotice && (
+        <div
+          className={`sf-auto-banner ${shareBannerNotice.kind === 'saved' ? 'is-switched' : 'is-share-error'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="sf-auto-banner-inner">
+            <span className="sf-auto-banner-text">
+              {shareBannerNotice.kind === 'saved' ? <Check size={13} /> : <Link2 size={13} />}
+              <span>{shareBannerNotice.text}</span>
+            </span>
+            <span className="sf-auto-banner-actions">
+              <button
+                type="button"
+                className="sf-banner-btn"
+                onClick={() => {
+                  setShareBannerNotice(null);
+                  clearShareHashInUrl();
+                }}
+                aria-label="关闭提示"
+              >
+                <X size={13} />
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
 
       {sfBanner && (
         <div
@@ -1538,7 +1827,7 @@ export function App() {
           scoreMidiRange={scoreMidiRange}
           keySignature={currentKeySig}
           autoCenter={prefs.keyboardAutoCenter}
-          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen}
+          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen && !shareTarget}
           onToggleAutoCenter={() =>
             updatePrefs({ keyboardAutoCenter: !prefs.keyboardAutoCenter })
           }
@@ -1579,26 +1868,34 @@ export function App() {
       <LibraryDrawer
         open={libraryOpen}
         scores={scores}
-        activeScoreId={activeScore?.id ?? null}
+        activeScoreId={sharedPreview ? null : (activeScore?.id ?? null)}
         hasPresets={PRESET_SCORES.length > 0}
         onClose={() => setLibraryOpen(false)}
         onSelectScore={(id) => selectScoreById(id)}
         onCreateBlank={() => void handleCreateBlank()}
         onToggleFavorite={(id) => void handleToggleFavorite(id)}
+        onShareScore={(score) => {
+          setLibraryOpen(false);
+          const isCurrentDraft = !sharedPreview && score.id === activeScore?.id;
+          setShareTarget(isCurrentDraft ? { ...score, alphaTex: draftAlphaTex } : score);
+        }}
         onDeleteScore={(id) => void handleDeleteScore(id)}
         onRestorePresets={() => void handleRestorePresets()}
         onImportCandidates={(list) => void handleImportCandidates(list)}
+        onOpenShareLink={handleOpenShareLink}
         onExportBackup={handleExportBackup}
         onRestoreBackup={handleRestoreBackup}
       />
 
       <NotesDrawer
         open={notesOpen}
-        scoreTitle={activeScore?.title ?? ''}
-        notesMarkdown={activeScore?.notesMarkdown ?? ''}
+        scoreTitle={displayedScore?.title ?? ''}
+        notesMarkdown={displayedScore?.notesMarkdown ?? ''}
         onClose={() => setNotesOpen(false)}
         onSaveNotes={handleSaveNotes}
       />
+
+      <ShareSheet score={shareTarget} onClose={() => setShareTarget(null)} />
 
       <SoundFontDrawer
         open={soundFontOpen}

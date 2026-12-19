@@ -7,7 +7,9 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Link2,
   RotateCcw,
+  Share2,
   Star,
   Trash2,
   Upload,
@@ -22,6 +24,7 @@ import {
   triggerFileDownload,
   type ParsedImportCandidate,
 } from '../engine/markdownCodec';
+import { extractShareToken } from '../engine/shareLink';
 import { validateBackupPayload } from '../data/db';
 
 interface LibraryDrawerProps {
@@ -33,9 +36,11 @@ interface LibraryDrawerProps {
   onSelectScore: (id: string) => void;
   onCreateBlank: () => void;
   onToggleFavorite: (id: string) => void;
+  onShareScore: (score: ScoreRecord) => void;
   onDeleteScore: (id: string) => void;
   onRestorePresets: () => void;
   onImportCandidates: (candidates: ParsedImportCandidate[]) => void;
+  onOpenShareLink: (rawInput: string) => Promise<void>;
   onExportBackup: () => Promise<void>;
   onRestoreBackup: (payload: BackupPayload, mode: 'merge' | 'overwrite') => Promise<void>;
 }
@@ -51,13 +56,17 @@ export function LibraryDrawer({
   onSelectScore,
   onCreateBlank,
   onToggleFavorite,
+  onShareScore,
   onDeleteScore,
   onRestorePresets,
   onImportCandidates,
+  onOpenShareLink,
   onExportBackup,
   onRestoreBackup,
 }: LibraryDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('library');
+  const [shareLinkInput, setShareLinkInput] = useState('');
+  const [openingShareLink, setOpeningShareLink] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [candidates, setCandidates] = useState<ParsedImportCandidate[] | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
@@ -150,6 +159,21 @@ export function LibraryDrawer({
       'text/markdown;charset=utf-8',
     );
     setStatusMsg(`已导出 Markdown：${sanitizeFileName(score.title)}.md`);
+  };
+
+  const handleOpenPastedShareLink = async (raw: string) => {
+    clearFeedback();
+    setOpeningShareLink(true);
+    try {
+      await onOpenShareLink(raw);
+      setShareLinkInput('');
+      setPasteText('');
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '解析分享链接失败');
+    } finally {
+      setOpeningShareLink(false);
+    }
   };
 
   return (
@@ -284,6 +308,16 @@ export function LibraryDrawer({
                         </button>
                         <button
                           type="button"
+                          className="card-tool-btn is-share"
+                          onClick={() => onShareScore(s)}
+                          title="生成压缩分享链接（纯前端 #hash）"
+                          aria-label={`分享「${s.title}」`}
+                        >
+                          <Share2 size={14} />
+                          <span>分享</span>
+                        </button>
+                        <button
+                          type="button"
                           className="card-tool-btn"
                           onClick={() => handleExportAtex(s)}
                           title="导出为 .atex（Obsidian Tab Flow 原生纯曲谱文件，可跨笔记嵌入）"
@@ -323,9 +357,40 @@ export function LibraryDrawer({
             </div>
           )}
 
-          {/* TAB 2: Import (.atex / .alphatex / .md / .txt / Paste) */}
+          {/* TAB 2: Import (Share Link / .atex / .alphatex / .md / .txt / Paste) */}
           {tab === 'import' && (
             <div className="import-panel">
+              <div className="share-link-import-box">
+                <label className="field-label" htmlFor="share-link-import-input">
+                  从分享链接读谱：
+                </label>
+                <div className="share-link-import-row">
+                  <input
+                    id="share-link-import-input"
+                    type="text"
+                    className="share-link-input"
+                    value={shareLinkInput}
+                    onChange={(e) => setShareLinkInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && shareLinkInput.trim() && !openingShareLink) {
+                        e.preventDefault();
+                        void handleOpenPastedShareLink(shareLinkInput);
+                      }
+                    }}
+                    placeholder="粘贴分享网址（#s=... / #p=...）或 Markdown 链接"
+                  />
+                  <button
+                    type="button"
+                    className="primary-btn-sm"
+                    disabled={!shareLinkInput.trim() || openingShareLink}
+                    onClick={() => void handleOpenPastedShareLink(shareLinkInput)}
+                  >
+                    <Link2 size={14} />
+                    <span>{openingShareLink ? '解析中…' : '打开'}</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="info-card">
                 <p>
                   支持导入纯 alphaTex（<strong>.atex</strong> / <strong>.alphatex</strong> /{' '}
@@ -402,22 +467,26 @@ export function LibraryDrawer({
 
               <div className="paste-section">
                 <label className="field-label" htmlFor="paste-import-area">
-                  或直接粘贴 alphaTex / Markdown：
+                  或直接粘贴 alphaTex / Markdown / 分享链接：
                 </label>
                 <textarea
                   id="paste-import-area"
                   className="notes-textarea"
-                  rows={7}
+                  rows={6}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="粘贴纯 alphaTex 代码，或整段含 ```alphatex 围栏的 Markdown 笔记..."
+                  placeholder="粘贴纯 alphaTex 代码、含 ```alphatex 围栏的 Markdown 笔记，或 PianoBoard 分享链接..."
                 />
                 <button
                   type="button"
                   className="primary-btn-sm"
-                  disabled={!pasteText.trim()}
+                  disabled={!pasteText.trim() || openingShareLink}
                   onClick={() => {
                     clearFeedback();
+                    if (extractShareToken(pasteText)) {
+                      void handleOpenPastedShareLink(pasteText);
+                      return;
+                    }
                     handleParsedCandidates(parseImportedContent(pasteText));
                   }}
                 >
