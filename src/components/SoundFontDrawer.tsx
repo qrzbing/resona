@@ -29,6 +29,9 @@ interface SoundFontDrawerProps {
   activeSoundFontId: string;
   switchingId: string | null;
   playerReady: boolean;
+  scoreRequiresGm?: boolean;
+  activeSoundFontSupportsGm?: boolean;
+  nonPianoSummary?: string;
   cachedMetas: SoundFontMeta[];
   activeDownload: ActiveDownloadState | null;
   statusMsg: string | null;
@@ -48,6 +51,9 @@ export function SoundFontDrawer({
   activeSoundFontId,
   switchingId,
   playerReady,
+  scoreRequiresGm = false,
+  activeSoundFontSupportsGm = true,
+  nonPianoSummary = '',
   cachedMetas,
   activeDownload,
   statusMsg,
@@ -96,7 +102,7 @@ export function SoundFontDrawer({
       <aside className="drawer-sheet side-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
-            <h2 className="drawer-title">钢琴音色与音源</h2>
+            <h2 className="drawer-title">乐器音色与音源</h2>
             <p className="drawer-sub">
               当前：{activeName}
               {totalCachedBytes > 0 ? ` · 本地已缓存 ${formatByteSize(totalCachedBytes)}` : ' · 未缓存外置音源'}
@@ -142,6 +148,11 @@ export function SoundFontDrawer({
           </button>
         </div>
 
+        {scoreRequiresGm && !activeSoundFontSupportsGm && (
+          <div className="drawer-alert warn">
+            当前曲谱包含 {nonPianoSummary || '非钢琴乐器'}，而正在使用的「{activeName}」为纯钢琴音源，非钢琴声部会静音。请切换下方带「全乐器 GM」标识的音源（或切回内置 SONiVOX）。
+          </div>
+        )}
         {statusMsg && <div className="drawer-alert ok">{statusMsg}</div>}
         {errorMsg && <div className="drawer-alert err">{errorMsg}</div>}
 
@@ -159,6 +170,7 @@ export function SoundFontDrawer({
                     <div className="sf-card-top">
                       <div className="score-card-title-row">
                         <span className="score-card-title">{BUILTIN_SOUNDFONT.name}</span>
+                        <span className="tag-pill sf-tag-gm">全乐器 GM</span>
                         <span className="tag-pill">内置</span>
                         <span className="tag-pill">{formatByteSize(BUILTIN_SOUNDFONT.sizeBytes)}</span>
                       </div>
@@ -195,6 +207,17 @@ export function SoundFontDrawer({
                     <div className="sf-card-top">
                       <div className="score-card-title-row">
                         <span className="score-card-title">{meta.name}</span>
+                        {typeof meta.presetCount === 'number' && (
+                          <span
+                            className={`tag-pill ${
+                              meta.presetCount >= 16 || meta.hasPercussion
+                                ? 'sf-tag-gm'
+                                : 'sf-tag-piano'
+                            }`}
+                          >
+                            {meta.presetCount >= 16 || meta.hasPercussion ? '全乐器 GM' : '纯钢琴'}
+                          </span>
+                        )}
                         <span className="tag-pill">本地导入</span>
                         <span className="tag-pill">.{meta.format}</span>
                         <span className="tag-pill">{formatByteSize(meta.sizeBytes)}</span>
@@ -245,7 +268,7 @@ export function SoundFontDrawer({
           {/* Section 2: Curated Open-Source Piano Catalog (On-Demand Download) */}
           <section className="sf-section">
             <div className="sf-section-head">
-              <h3 className="sf-section-title">开源钢琴音源（按需下载）</h3>
+              <h3 className="sf-section-title">开源音源目录（按需下载）</h3>
               <span className="sf-section-hint">不随应用打包 · 仅存本机浏览器</span>
             </div>
 
@@ -265,6 +288,11 @@ export function SoundFontDrawer({
                     <div className="sf-card-top">
                       <div className="score-card-title-row">
                         <span className="score-card-title">{item.name}</span>
+                        {item.isFullGm ? (
+                          <span className="tag-pill sf-tag-gm">全乐器 GM</span>
+                        ) : (
+                          <span className="tag-pill sf-tag-piano">纯钢琴</span>
+                        )}
                         {item.recommended && <span className="tag-pill sf-tag-rec">推荐</span>}
                         <span className="tag-pill">.{item.format}</span>
                         <span className="tag-pill">{formatByteSize(item.sizeBytes)}</span>

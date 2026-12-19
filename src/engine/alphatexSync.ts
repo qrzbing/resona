@@ -2,11 +2,66 @@ import * as alphaTab from '@coderline/alphatab';
 import type {
   BeatSyncEntry,
   DiagnosticItem,
+  InstrumentFamily,
   NoteSyncEntry,
   ScoreTrackInfo,
   SyncIndex,
   TimelineStep,
 } from '../types';
+
+export function classifyInstrumentFamily(
+  program: number,
+  isPercussion: boolean,
+  isStringed: boolean,
+  stringCount: number,
+  name: string,
+): InstrumentFamily {
+  if (isPercussion) return 'percussion';
+  if (program >= 24 && program <= 31) return 'guitar';
+  if (program >= 32 && program <= 39) return 'bass';
+  if ((program >= 0 && program <= 7) || (program >= 16 && program <= 23)) return 'piano';
+  if (isStringed) {
+    return stringCount <= 4 && /bass|贝斯/i.test(name) ? 'bass' : 'guitar';
+  }
+  if (program >= 40 && program <= 55) return 'strings';
+  if (program >= 56 && program <= 79) return 'wind';
+  return 'other';
+}
+
+export function getInstrumentFamilyLabel(family: InstrumentFamily): string {
+  switch (family) {
+    case 'piano':
+      return '键盘';
+    case 'guitar':
+      return '吉他';
+    case 'bass':
+      return '贝斯';
+    case 'strings':
+      return '弦乐';
+    case 'wind':
+      return '管乐';
+    case 'percussion':
+      return '鼓组';
+    default:
+      return '声部';
+  }
+}
+
+export function scoreNeedsFullGm(tracks: readonly ScoreTrackInfo[]): boolean {
+  return tracks.some((t) => t.isPercussion || t.program !== 0);
+}
+
+export function describeNonPianoTracks(tracks: readonly ScoreTrackInfo[]): string {
+  const labels: string[] = [];
+  for (const t of tracks) {
+    if (!t.isPercussion && t.program === 0) continue;
+    const label = t.name || getInstrumentFamilyLabel(t.instrumentFamily);
+    if (!labels.includes(label)) labels.push(label);
+  }
+  if (labels.length === 0) return '';
+  if (labels.length <= 3) return labels.join('、');
+  return `${labels.slice(0, 3).join('、')}等`;
+}
 
 export function makeBeatKey(
   trackIndex: number,
@@ -283,6 +338,14 @@ function buildSyncIndexFromAst(
               modelBeat.index,
               modelNote.index,
             );
+            const isFrettedNote =
+              !track.isPercussion &&
+              staff.isStringed &&
+              typeof modelNote.fret === 'number' &&
+              modelNote.fret >= 0 &&
+              typeof modelNote.string === 'number' &&
+              modelNote.string >= 1;
+            const totalStrings = staff.stringTuning?.tunings?.length || 6;
             const noteEntry: NoteSyncEntry = {
               key: noteKey,
               beatKey,
@@ -294,6 +357,10 @@ function buildSyncIndexFromAst(
               noteIndex: modelNote.index,
               midi: modelNote.realValue,
               isTieDestination: modelNote.isTieDestination,
+              fret: isFrettedNote ? modelNote.fret : null,
+              stringNumber: isFrettedNote
+                ? Math.max(1, totalStrings - modelNote.string + 1)
+                : null,
               from: nFrom,
               to: nTo,
               line: nLine,
@@ -397,14 +464,32 @@ function buildSyncIndexFromAst(
     const shortName = rawShort || rawName || (score.tracks.length > 1 ? `P${idx + 1}` : 'Piano');
     const isPercussion = Boolean(t.isPercussion);
     const tStaffCount = t.staves.length;
+    const program = t.playbackInfo?.program ?? 0;
+    const hasTablature = !isPercussion && t.staves.some((s) => Boolean(s.showTablature));
+    const hasStandardNotation = t.staves.some((s) => Boolean(s.showStandardNotation));
+    const isStringed = !isPercussion && t.staves.some((s) => Boolean(s.isStringed));
+    const stringCount =
+      t.staves.find((s) => Boolean(s.isStringed))?.stringTuning?.tunings?.length ?? 0;
+    const instrumentFamily = classifyInstrumentFamily(
+      program,
+      isPercussion,
+      isStringed,
+      stringCount,
+      name,
+    );
+    const isTwoHandPiano = !isPercussion && !isStringed && !hasTablature && tStaffCount >= 2;
     return {
       index: t.index,
       name,
       shortName,
       staffCount: tStaffCount,
-      isTwoHandPiano: !isPercussion && tStaffCount >= 2,
+      isTwoHandPiano,
       isPercussion,
-      program: t.playbackInfo?.program ?? 0,
+      program,
+      instrumentFamily,
+      hasTablature,
+      hasStandardNotation,
+      isStringed,
     };
   });
 

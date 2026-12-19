@@ -90,6 +90,7 @@ interface LibraryDrawerProps {
   onSelectScore: (id: string) => void;
   onCreateBlank: () => void;
   onCreateBlankDuet: () => void;
+  onCreateBlankBand: () => void;
   onToggleFavorite: (id: string) => void;
   onShareScore: (score: ScoreRecord) => void;
   onDeleteScore: (id: string) => void;
@@ -175,6 +176,7 @@ export function LibraryDrawer({
   onSelectScore,
   onCreateBlank,
   onCreateBlankDuet,
+  onCreateBlankBand,
   onToggleFavorite,
   onShareScore,
   onDeleteScore,
@@ -1016,6 +1018,18 @@ export function LibraryDrawer({
                     >
                       <FilePlus2 size={14} />
                       <span>新建双钢琴</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-btn-sm"
+                      onClick={() => {
+                        onCreateBlankBand();
+                        onClose();
+                      }}
+                      title="新建包含钢琴、木吉他六线谱、贝斯与鼓组的乐队合奏模板"
+                    >
+                      <FilePlus2 size={14} />
+                      <span>新建乐队谱</span>
                     </button>
                     <button
                       type="button"

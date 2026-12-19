@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LoopRange, ScoreTrackInfo, TrackMixState, WaitHandMode } from '../types';
+import { getInstrumentFamilyLabel } from '../engine/alphatexSync';
 import { getEffectiveTrackMix } from '../engine/handAudio';
 
 interface PracticeBarProps {
@@ -110,6 +111,8 @@ export function PracticeBar({
 
   const maxBar = Math.max(0, totalBars - 1);
   const isMultiTrack = tracks.length > 1;
+  const hasNonPianoTracks = tracks.some((t) => t.isPercussion || t.instrumentFamily !== 'piano');
+  const hasMelodicTrack = tracks.some((t) => !t.isPercussion);
   const activeTrack = tracks[activeTrackIndex] ?? tracks[0] ?? null;
   const activeMix = getEffectiveTrackMix(trackMixes, activeTrackIndex);
   const muteRh = activeMix.muted || activeMix.muteRh;
@@ -344,10 +347,15 @@ export function PracticeBar({
                           type="button"
                           className="track-mixer-title-btn"
                           onClick={() => onSelectActiveTrack(track.index)}
-                          title={`将「${track.name}」设为琴键与等待模式焦点`}
+                          title={`将「${track.name}」设为当前焦点声部`}
                         >
                           <span className="track-mixer-name">{track.name}</span>
-                          {isFocused && <span className="track-mixer-focus-tag">当前焦点</span>}
+                          {hasNonPianoTracks && (
+                            <span className={`track-family-tag is-${track.instrumentFamily}`}>
+                              {getInstrumentFamilyLabel(track.instrumentFamily)}
+                            </span>
+                          )}
+                          {isFocused && <span className="track-mixer-focus-tag">焦点</span>}
                         </button>
                         <div className="track-mixer-btns">
                           <button
@@ -471,8 +479,14 @@ export function PracticeBar({
             <button
               type="button"
               className={`wait-toggle-btn ${waitModeEnabled ? 'is-on' : ''}`}
+              disabled={!hasMelodicTrack && !waitModeEnabled}
               onClick={onToggleWaitMode}
               aria-pressed={waitModeEnabled}
+              title={
+                !hasMelodicTrack
+                  ? '当前曲谱仅包含打击乐声部，暂不支持钢琴键等待模式'
+                  : undefined
+              }
             >
               <Target size={14} />
               <span>{waitModeEnabled ? '等待模式：已开启' : '开启互动等待模式'}</span>
@@ -487,10 +501,17 @@ export function PracticeBar({
                 <button
                   key={t.index}
                   type="button"
+                  disabled={t.isPercussion}
                   className={`chip-btn ${t.index === activeTrackIndex ? 'is-active' : ''}`}
                   onClick={() => onSelectActiveTrack(t.index)}
+                  title={
+                    t.isPercussion
+                      ? '鼓组打击乐轨暂不支持钢琴键等待模式'
+                      : `选择「${t.name}」为互动等待模式练习声部`
+                  }
                 >
                   {t.name}
+                  {t.isPercussion ? ' (鼓)' : ''}
                 </button>
               ))}
             </div>
@@ -512,7 +533,9 @@ export function PracticeBar({
           )}
           <p className="wait-popover-hint">
             {isMultiTrack
-              ? '多声部合奏练习：将你要弹的钢琴静音、保留另一台发声，等待模式会自动播放其他声部伴奏并在你的每个落键处停驻等待。'
+              ? hasNonPianoTracks
+                ? '多乐器合奏练习：静音自己要弹的声部（如吉他或钢琴），其余乐器即刻充当乐队伴奏；钢琴与旋律声部还可开启互动等待模式。'
+                : '多声部合奏练习：将你要弹的钢琴静音、保留另一台发声，等待模式会自动播放其他声部伴奏并在你的每个落键处停驻等待。'
               : '双手模式下需弹齐该拍左右手音符后推进（可微错开落键）；左手橙、右手蓝，弹对变绿、弹错对应声部标红。'}
           </p>
         </div>

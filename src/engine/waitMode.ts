@@ -133,6 +133,13 @@ export function describeWaitModePlan(
 ): { handLabel: string; accompanimentLabel: string; compactLabel: string } {
   const isMultiTrack = tracks.length > 1;
   const target = tracks[targetTrackIndex] ?? tracks[0];
+  if (target?.isPercussion) {
+    return {
+      handLabel: '鼓组暂不支持琴键等待',
+      accompanimentLabel: '请切换旋律/钢琴声部',
+      compactLabel: '需选旋律轨',
+    };
+  }
   const isTwoHand = Boolean(target?.isTwoHandPiano);
   const targetMix = getEffectiveTrackMix(trackMixes, targetTrackIndex);
 
@@ -193,6 +200,9 @@ export function extractWaitCheckpoints(
   rangeStartTick: number,
   rangeEndTick: number,
 ): WaitCheckpoint[] {
+  if (syncIndex.tracks[targetTrackIndex]?.isPercussion) {
+    return [];
+  }
   const checkpoints: WaitCheckpoint[] = [];
   for (const step of syncIndex.timeline) {
     if (step.absoluteTick < rangeStartTick || step.absoluteTick >= rangeEndTick) continue;

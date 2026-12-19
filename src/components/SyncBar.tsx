@@ -10,6 +10,7 @@ import {
 interface SyncBarProps {
   selection: ActiveSelection;
   isTwoHandPiano: boolean;
+  isPercussion?: boolean;
   activeTrackName?: string | null;
   solfegeMode: SolfegeMode;
   followHand: FollowHandMode;
@@ -29,6 +30,7 @@ const FOLLOW_LABEL: Record<FollowHandMode, string> = {
 export function SyncBar({
   selection,
   isTwoHandPiano,
+  isPercussion = false,
   activeTrackName = null,
   solfegeMode,
   followHand,
@@ -44,19 +46,29 @@ export function SyncBar({
   const pitchSummary = (() => {
     if (!beat) return '点选五线谱或下方字符开始同步';
     if (beat.isRest || beat.notes.length === 0) return '休止符 (r)';
+    if (isPercussion) {
+      return beat.notes.map((n) => n.rawText || `鼓件 #${n.midi}`).join(' + ');
+    }
     if (note && beat.notes.length === 1) {
       const name = noteDisplayName(note, beat.keySignature);
+      const tabPos =
+        typeof note.stringNumber === 'number' && typeof note.fret === 'number'
+          ? ` · ${note.stringNumber}弦${note.fret}品`
+          : '';
       const { solfege, jianpu } = midiToSolfege(
         note.midi,
         beat.keySignature,
         beat.keySignatureType,
         solfegeMode,
       );
-      return `${name} · ${jianpu} ${solfege}`;
+      return `${name}${tabPos} · ${jianpu} ${solfege}`;
     }
     // Chord: highlight focused note first, or list all notes
     const parts = beat.notes.map((n) => {
       const name = noteDisplayName(n, beat.keySignature);
+      if (typeof n.stringNumber === 'number' && typeof n.fret === 'number') {
+        return `${name}(${n.stringNumber}弦${n.fret}品)`;
+      }
       const { jianpu } = midiToSolfege(
         n.midi,
         beat.keySignature,
@@ -114,14 +126,16 @@ export function SyncBar({
           {ksLabel && <span className="hud-meta ks">{ksLabel}</span>}
         </div>
         <div className="note-hud-actions">
-          <button
-            type="button"
-            className="hud-toggle-pill"
-            onClick={onToggleSolfegeMode}
-            title="切换唱名/简谱计算方式（首调随调号自动换算，固定调永远 C=1）"
-          >
-            {solfegeMode === 'movable' ? '首调' : '固定调'}
-          </button>
+          {!isPercussion && (
+            <button
+              type="button"
+              className="hud-toggle-pill"
+              onClick={onToggleSolfegeMode}
+              title="切换唱名/简谱计算方式（首调随调号自动换算，固定调永远 C=1）"
+            >
+              {solfegeMode === 'movable' ? '首调' : '固定调'}
+            </button>
+          )}
           {canCloseEditor && onCloseEditor && (
             <button
               type="button"

@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as alphaTab from '@coderline/alphatab';
-import { Check, Link2, Loader2, Play, RotateCcw, SkipForward, Sparkles, Target, X } from 'lucide-react';
+import {
+  Check,
+  Link2,
+  Loader2,
+  Play,
+  RotateCcw,
+  SkipForward,
+  Sparkles,
+  Target,
+  Volume2,
+  X,
+} from 'lucide-react';
 import type {
   ActiveSelection,
   BackupPayload,
@@ -19,6 +30,7 @@ import type {
   SoundFontCatalogItem,
   SoundFontMeta,
   SyncIndex,
+  TabDisplayMode,
   TrackMixState,
   UserPrefs,
   WaitHandMode,
@@ -49,18 +61,26 @@ import {
   saveScore,
   saveSoundFont,
 } from './data/db';
-import { BLANK_DUET_TEMPLATE, BLANK_SCORE_TEMPLATE, PRESET_SCORES } from './data/presets';
+import {
+  BLANK_BAND_TEMPLATE,
+  BLANK_DUET_TEMPLATE,
+  BLANK_SCORE_TEMPLATE,
+  PRESET_SCORES,
+} from './data/presets';
 import {
   BUILTIN_SOUNDFONT,
   BUILTIN_SOUNDFONT_ID,
+  DEFAULT_GM_SOUNDFONT_ID,
   DEFAULT_RECOMMENDED_SOUNDFONT_ID,
   findCatalogItem,
   formatByteSize,
 } from './data/soundfontCatalog';
 import {
+  describeNonPianoTracks,
   findCompanionBeats,
   findSyncAtOffset,
   parseAlphaTexWithSync,
+  scoreNeedsFullGm,
 } from './engine/alphatexSync';
 import {
   extractAlphaTexTitle,
@@ -287,8 +307,10 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [scoreViewMode, setScoreViewMode] = useState<ScoreViewMode>('all');
+  const [tabDisplayMode, setTabDisplayMode] = useState<TabDisplayMode>('score-tab');
   const [activeTrackIndex, setActiveTrackIndex] = useState<number>(0);
   const [trackMixes, setTrackMixes] = useState<Record<number, TrackMixState>>({});
+  const [gmHintDismissed, setGmHintDismissed] = useState(false);
   const [loopRange, setLoopRange] = useState<LoopRange | null>(null);
   const [progress, setProgress] = useState({ current: 0, end: 1 });
 
@@ -343,7 +365,7 @@ export function App() {
   const [sfBanner, setSfBanner] = useState<
     | null
     | { kind: 'save-data' }
-    | { kind: 'downloading'; loaded: number; total: number }
+    | { kind: 'downloading'; name: string; loaded: number; total: number }
     | { kind: 'ready-while-playing'; id: string; name: string }
     | { kind: 'switched'; name: string }
     | { kind: 'failed' }
@@ -486,6 +508,36 @@ export function App() {
   activeTrackIndexRef.current = safeActiveTrackIndex;
   const activeTrack = tracks[safeActiveTrackIndex] ?? null;
   const activeTrackIsTwoHand = Boolean(activeTrack?.isTwoHandPiano);
+  const activeTrackIsPercussion = Boolean(activeTrack?.isPercussion);
+  const scoreRequiresGm = useMemo(() => scoreNeedsFullGm(tracks), [tracks]);
+  const nonPianoSummary = useMemo(() => describeNonPianoTracks(tracks), [tracks]);
+  const activeSoundFontSupportsGm = useMemo(() => {
+    if (activeSoundFontId === BUILTIN_SOUNDFONT_ID) return true;
+    const cat = findCatalogItem(activeSoundFontId);
+    if (cat) return Boolean(cat.isFullGm);
+    const meta = soundFontMetas.find((m) => m.id === activeSoundFontId);
+    if (meta && typeof meta.presetCount === 'number') {
+      return meta.presetCount >= 16 || Boolean(meta.hasPercussion);
+    }
+    return true;
+  }, [activeSoundFontId, soundFontMetas]);
+  const cachedGmSoundFont = useMemo(() => {
+    const preferredOrder = ['generaluser-gs', 'fluid-r3-mono', 'ms-basic'];
+    const isMetaGm = (m: SoundFontMeta): boolean => {
+      if (m.source === 'catalog') {
+        const cat = findCatalogItem(m.catalogId || m.id);
+        if (cat) return Boolean(cat.isFullGm);
+      }
+      return typeof m.presetCount === 'number' && (m.presetCount >= 16 || Boolean(m.hasPercussion));
+    };
+    const gmList = soundFontMetas.filter(isMetaGm);
+    if (gmList.length === 0) return null;
+    for (const id of preferredOrder) {
+      const hit = gmList.find((m) => m.id === id);
+      if (hit) return hit;
+    }
+    return gmList[0];
+  }, [soundFontMetas]);
   const activeTrackMix = useMemo(
     () => getEffectiveTrackMix(trackMixes, safeActiveTrackIndex),
     [trackMixes, safeActiveTrackIndex],
@@ -1060,8 +1112,9 @@ export function App() {
   );
 
   const handleDownloadCatalogSoundFont = useCallback(
-    async (item: SoundFontCatalogItem, options?: { auto?: boolean }) => {
+    async (item: SoundFontCatalogItem, options?: { auto?: boolean; showBanner?: boolean }) => {
       const isAuto = Boolean(options?.auto);
+      const showProgressBanner = isAuto || Boolean(options?.showBanner);
       clearSfFeedback();
       if (sfBannerTimerRef.current) {
         window.clearTimeout(sfBannerTimerRef.current);
@@ -1072,8 +1125,8 @@ export function App() {
       sfDownloadAbortRef.current = controller;
       isAutoDownloadRef.current = isAuto;
       setActiveSfDownload({ id: item.id, loaded: 0, total: item.sizeBytes });
-      if (isAuto) {
-        setSfBanner({ kind: 'downloading', loaded: 0, total: item.sizeBytes });
+      if (showProgressBanner) {
+        setSfBanner({ kind: 'downloading', name: item.shortName, loaded: 0, total: item.sizeBytes });
       } else {
         setSfBanner(null);
       }
@@ -1083,8 +1136,13 @@ export function App() {
           item,
           (progress) => {
             setActiveSfDownload({ id: item.id, loaded: progress.loaded, total: progress.total });
-            if (isAuto) {
-              setSfBanner({ kind: 'downloading', loaded: progress.loaded, total: progress.total });
+            if (showProgressBanner) {
+              setSfBanner({
+                kind: 'downloading',
+                name: item.shortName,
+                loaded: progress.loaded,
+                total: progress.total,
+              });
             }
           },
           controller.signal,
@@ -1100,6 +1158,8 @@ export function App() {
           source: 'catalog',
           catalogId: item.id,
           presetName: info.pianoPresetName,
+          presetCount: info.presetCount,
+          hasPercussion: info.hasPercussion,
           addedAt: Date.now(),
         };
         await saveSoundFont(meta, buf);
@@ -1122,18 +1182,20 @@ export function App() {
         }
         updatePrefs({ activeSoundFontId: item.id, autoSoundFontDeclined: false });
         setSfStatusMsg(`已下载并启用「${item.name}」（已缓存在本机，下次离线秒开）`);
-        if (isAuto) {
+        if (showProgressBanner) {
           showSwitchedToast(item.shortName);
         }
       } catch (err) {
         if (controller.signal.aborted) {
-          if (isAuto) {
+          if (showProgressBanner) {
             setSfBanner(null);
+          }
+          if (isAuto) {
             updatePrefs({ autoSoundFontDeclined: true });
           }
           setSfStatusMsg('已取消音源下载');
         } else {
-          if (isAuto) {
+          if (showProgressBanner) {
             setSfBanner({ kind: 'failed' });
           }
           setSfErrorMsg(
@@ -1163,6 +1225,7 @@ export function App() {
     if (prefs.autoSoundFontDeclined) return;
     if (activeSoundFontId !== BUILTIN_SOUNDFONT_ID) return;
     if (soundFontMetas.length > 0) return;
+    if (scoreRequiresGm) return;
     if (activeSfDownload || switchingSfId) return;
 
     const rec = findCatalogItem(DEFAULT_RECOMMENDED_SOUNDFONT_ID);
@@ -1183,6 +1246,7 @@ export function App() {
     playerReady,
     prefs.autoSoundFontDeclined,
     prefsLoaded,
+    scoreRequiresGm,
     soundFontMetas.length,
     switchingSfId,
   ]);
@@ -1223,6 +1287,8 @@ export function App() {
           sizeBytes: buf.byteLength,
           source: 'custom',
           presetName: info.pianoPresetName,
+          presetCount: info.presetCount,
+          hasPercussion: info.hasPercussion,
           addedAt: Date.now(),
         };
 
@@ -1309,8 +1375,10 @@ export function App() {
     setIsPlaying(false);
     setLoopRange(null);
     setScoreViewMode('all');
+    setTabDisplayMode('score-tab');
     setActiveTrackIndex(0);
     setTrackMixes({});
+    setGmHintDismissed(false);
     setEditorMode('read');
 
     setDraftAlphaTex(target.alphaTex);
@@ -1594,42 +1662,46 @@ export function App() {
         }
       }
       if (midis.length > 0) {
-        if (isMidiOutActiveRef.current && midiCtrlRef.current?.auditionPitches(midis, 520)) {
+        const targetTrack = syncIndexRef.current?.tracks[targetTrackIdx];
+        const isPercussion = Boolean(targetTrack?.isPercussion);
+        if (!isPercussion && isMidiOutActiveRef.current && midiCtrlRef.current?.auditionPitches(midis, 520)) {
           return;
         }
-        const program = syncIndexRef.current?.tracks[targetTrackIdx]?.program;
-        scoreRef.current?.auditionPitches(midis, 520, program);
+        scoreRef.current?.auditionPitches(midis, 520, targetTrack?.program, isPercussion);
       }
     },
     [],
   );
 
-  const focusSelectionOnTrack = useCallback((trackIdx: number) => {
-    const idx = syncIndexRef.current;
-    if (!idx || !idx.tracks[trackIdx]) return;
-    const curBeat = selectionRef.current.primaryBeat;
-    const barIdx = curBeat?.barIndex ?? 0;
-    const tickInBar = curBeat?.tickInBar ?? 0;
-    const rhComp = findCompanionBeats(idx, barIdx, 0, tickInBar, trackIdx);
-    const lhComp = findCompanionBeats(idx, barIdx, 1, tickInBar, trackIdx);
-    const candidate =
-      pickRepresentativeBeat(rhComp) ??
-      pickRepresentativeBeat(lhComp) ??
-      idx.timeline.find((s) => s.beats.some((b) => b.trackIndex === trackIdx))?.beats.find(
-        (b) => b.trackIndex === trackIdx,
-      ) ??
-      null;
-    if (candidate) {
-      setSelection(buildSelectionFromBeat(idx, candidate, null, 'step'));
-    }
-  }, []);
+  const focusSelectionOnTrack = useCallback(
+    (trackIdx: number, source: ActiveSelection['source'] = 'step') => {
+      const idx = syncIndexRef.current;
+      if (!idx || !idx.tracks[trackIdx]) return;
+      const curBeat = selectionRef.current.primaryBeat;
+      const barIdx = curBeat?.barIndex ?? 0;
+      const tickInBar = curBeat?.tickInBar ?? 0;
+      const rhComp = findCompanionBeats(idx, barIdx, 0, tickInBar, trackIdx);
+      const lhComp = findCompanionBeats(idx, barIdx, 1, tickInBar, trackIdx);
+      const candidate =
+        pickRepresentativeBeat(rhComp) ??
+        pickRepresentativeBeat(lhComp) ??
+        idx.timeline.find((s) => s.beats.some((b) => b.trackIndex === trackIdx))?.beats.find(
+          (b) => b.trackIndex === trackIdx,
+        ) ??
+        null;
+      if (candidate) {
+        setSelection(buildSelectionFromBeat(idx, candidate, null, source));
+      }
+    },
+    [],
+  );
 
   const handleScoreViewModeChange = useCallback(
     (mode: ScoreViewMode) => {
       setScoreViewMode(mode);
       if (typeof mode === 'number') {
         setActiveTrackIndex(mode);
-        focusSelectionOnTrack(mode);
+        focusSelectionOnTrack(mode, 'init');
       }
     },
     [focusSelectionOnTrack],
@@ -1769,6 +1841,15 @@ export function App() {
   const handleToggleWaitMode = useCallback(() => {
     const next = !waitModeEnabledRef.current;
     if (next) {
+      const allTracks = syncIndexRef.current?.tracks ?? [];
+      const curTrack = allTracks[activeTrackIndexRef.current];
+      if (curTrack?.isPercussion) {
+        const firstMelodic = allTracks.find((t) => !t.isPercussion);
+        if (!firstMelodic) return;
+        setActiveTrackIndex(firstMelodic.index);
+        setScoreViewMode((cur) => (typeof cur === 'number' ? firstMelodic.index : cur));
+        focusSelectionOnTrack(firstMelodic.index);
+      }
       if (isPlayingRef.current) {
         scoreRef.current?.pause();
       }
@@ -1780,7 +1861,7 @@ export function App() {
       waitCtrlRef.current?.stop(false);
       updatePrefs({ waitModeEnabled: false });
     }
-  }, [prefs.keyboardVisible, updatePrefs]);
+  }, [focusSelectionOnTrack, prefs.keyboardVisible, updatePrefs]);
 
   const handleWaitHandModeChange = useCallback(
     (mode: WaitHandMode) => {
@@ -2186,6 +2267,22 @@ export function App() {
       id: generateScoreId(),
       title: '新建双钢琴合奏',
       alphaTex: BLANK_DUET_TEMPLATE,
+      notesMarkdown: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    await saveScore(newScore);
+    const nextList = [newScore, ...scores];
+    setScores(nextList);
+    selectScoreById(newScore.id, nextList);
+    setEditorMode('edit');
+  };
+
+  const handleCreateBlankBand = async () => {
+    const newScore: ScoreRecord = {
+      id: generateScoreId(),
+      title: '新建吉他与乐队合奏',
+      alphaTex: BLANK_BAND_TEMPLATE,
       notesMarkdown: '',
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -3125,49 +3222,56 @@ export function App() {
     [isPlaying, syncIndex, progress.current],
   );
 
-  // Build per-voice active keyboard descriptors for RH and LH
+  // Build per-voice active keyboard descriptors for RH and LH (skip percussion drum MIDI keys)
   const rhHandBeats: ActiveHandBeat[] = useMemo(
     () =>
-      selection.rhBeats
-        .filter((b) => !b.isRest && b.notes.length > 0)
-        .map((b) => ({
-          key: b.key,
-          midis: b.notes.map((n) => n.midi),
-          strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
-          lifting: isBeatLifting(b),
-        })),
-    [selection.rhBeats, isBeatLifting],
+      activeTrackIsPercussion
+        ? []
+        : selection.rhBeats
+            .filter((b) => !b.isRest && b.notes.length > 0)
+            .map((b) => ({
+              key: b.key,
+              midis: b.notes.map((n) => n.midi),
+              strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
+              lifting: isBeatLifting(b),
+            })),
+    [activeTrackIsPercussion, selection.rhBeats, isBeatLifting],
   );
 
   const lhHandBeats: ActiveHandBeat[] = useMemo(
     () =>
-      selection.lhBeats
-        .filter((b) => !b.isRest && b.notes.length > 0)
-        .map((b) => ({
-          key: b.key,
-          midis: b.notes.map((n) => n.midi),
-          strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
-          lifting: isBeatLifting(b),
-        })),
-    [selection.lhBeats, isBeatLifting],
+      activeTrackIsPercussion
+        ? []
+        : selection.lhBeats
+            .filter((b) => !b.isRest && b.notes.length > 0)
+            .map((b) => ({
+              key: b.key,
+              midis: b.notes.map((n) => n.midi),
+              strikeMidis: b.notes.filter((n) => !n.isTieDestination).map((n) => n.midi),
+              lifting: isBeatLifting(b),
+            })),
+    [activeTrackIsPercussion, selection.lhBeats, isBeatLifting],
   );
   const scoreMidiRange = useMemo(() => {
     if (!syncIndex || syncIndex.noteByKey.size === 0) return null;
     let min = Infinity;
     let max = -Infinity;
-    for (const n of syncIndex.noteByKey.values()) {
-      if (isMultiTrack && n.trackIndex !== safeActiveTrackIndex) continue;
-      if (n.midi < min) min = n.midi;
-      if (n.midi > max) max = n.midi;
+    if (!activeTrackIsPercussion) {
+      for (const n of syncIndex.noteByKey.values()) {
+        if (isMultiTrack && n.trackIndex !== safeActiveTrackIndex) continue;
+        if (n.midi < min) min = n.midi;
+        if (n.midi > max) max = n.midi;
+      }
     }
     if (!Number.isFinite(min) || !Number.isFinite(max)) {
       for (const n of syncIndex.noteByKey.values()) {
+        if (syncIndex.tracks[n.trackIndex]?.isPercussion) continue;
         if (n.midi < min) min = n.midi;
         if (n.midi > max) max = n.midi;
       }
     }
     return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
-  }, [syncIndex, isMultiTrack, safeActiveTrackIndex]);
+  }, [syncIndex, isMultiTrack, safeActiveTrackIndex, activeTrackIsPercussion]);
 
   const currentKeySig = selection.primaryBeat?.keySignature ?? 0;
   const primaryStaffIndex = selection.primaryBeat?.staffIndex ?? 0;
@@ -3361,25 +3465,25 @@ export function App() {
                 <>
                   <Loader2 size={13} className="sf-spin" />
                   <span>
-                    正在获取 MuseScore 3 高清钢琴{' '}
+                    正在获取 {sfBanner.name} 音源{' '}
                     {formatByteSize(sfBanner.loaded)} / {formatByteSize(sfBanner.total)} (
                     {sfBanner.total > 0
                       ? Math.min(100, Math.round((sfBanner.loaded / sfBanner.total) * 100))
                       : 0}
-                    %) · 暂用基础音色
+                    %) · 暂用当前音色
                   </span>
                 </>
               )}
               {sfBanner.kind === 'ready-while-playing' && (
                 <>
                   <Sparkles size={13} />
-                  <span>{sfBanner.name} 高清钢琴已就绪（暂停后自动切换）</span>
+                  <span>{sfBanner.name} 音源已就绪（暂停后自动切换）</span>
                 </>
               )}
               {sfBanner.kind === 'switched' && (
                 <>
                   <Check size={13} />
-                  <span>已自动切换为 {sfBanner.name} 高清钢琴音色（已缓存，下次秒开）</span>
+                  <span>已切换为 {sfBanner.name} 音源（已缓存，下次秒开）</span>
                 </>
               )}
               {sfBanner.kind === 'save-data' && (
@@ -3471,6 +3575,80 @@ export function App() {
         </div>
       )}
 
+      {scoreRequiresGm &&
+        !activeSoundFontSupportsGm &&
+        !isMidiOutActive &&
+        !gmHintDismissed &&
+        !activeSfDownload && (
+          <div className="sf-auto-banner is-gm-warn" role="status" aria-live="polite">
+            <div className="sf-auto-banner-inner">
+              <span className="sf-auto-banner-text">
+                <Volume2 size={13} />
+                <span>
+                  当前曲谱含 {nonPianoSummary || '其他乐器'}，正在使用的「{activeSoundFontName}」为纯钢琴音源，非钢琴声部将静音
+                </span>
+              </span>
+              <span className="sf-auto-banner-actions">
+                {cachedGmSoundFont ? (
+                  <button
+                    type="button"
+                    className="sf-banner-btn is-primary"
+                    disabled={Boolean(switchingSfId)}
+                    onClick={() => void handleSelectSoundFont(cachedGmSoundFont.id)}
+                  >
+                    切到 {cachedGmSoundFont.name}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="sf-banner-btn is-primary"
+                      disabled={Boolean(switchingSfId)}
+                      onClick={() => void handleSelectSoundFont(BUILTIN_SOUNDFONT_ID)}
+                      title="立即可用内置 1.3 MB 全乐器 GM 音源（零下载）"
+                    >
+                      切内置全乐器
+                    </button>
+                    {(() => {
+                      const gmRec = findCatalogItem(DEFAULT_GM_SOUNDFONT_ID);
+                      if (!gmRec) return null;
+                      return (
+                        <button
+                          type="button"
+                          className="sf-banner-btn"
+                          disabled={Boolean(switchingSfId)}
+                          onClick={() => void handleDownloadCatalogSoundFont(gmRec, { showBanner: true })}
+                          title={`下载 ${gmRec.name}（${formatByteSize(gmRec.sizeBytes)}）以获得高清吉他/贝斯/鼓组音色`}
+                        >
+                          下载全乐器 ({formatByteSize(gmRec.sizeBytes)})
+                        </button>
+                      );
+                    })()}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="sf-banner-btn"
+                  onClick={() => {
+                    clearSfFeedback();
+                    setSoundFontOpen(true);
+                  }}
+                >
+                  音源管理
+                </button>
+                <button
+                  type="button"
+                  className="sf-banner-btn"
+                  onClick={() => setGmHintDismissed(true)}
+                  aria-label="关闭全乐器音源提示"
+                >
+                  <X size={13} />
+                </button>
+              </span>
+            </div>
+          </div>
+        )}
+
       <main ref={workspaceRef} className="workspace">
         <div
           className="pane-top"
@@ -3491,6 +3669,7 @@ export function App() {
             volumeToast={volumeToast}
             tracks={tracks}
             scoreViewMode={scoreViewMode}
+            tabDisplayMode={tabDisplayMode}
             activeTrackIndex={safeActiveTrackIndex}
             trackMixes={trackMixes}
             muteInternalSynth={isMidiOutActive}
@@ -3516,6 +3695,7 @@ export function App() {
             onLayoutModeChange={(mode) => updatePrefs({ layoutMode: mode })}
             onScoreScaleChange={(scale) => updatePrefs({ scoreScale: scale })}
             onScoreViewModeChange={handleScoreViewModeChange}
+            onTabDisplayModeChange={setTabDisplayMode}
             onToggleTrackMute={handleToggleTrackMute}
             onSelectFromScore={handleSelectFromScore}
             onDoubleTapFromScore={handleDoubleTapFromScore}
@@ -3557,6 +3737,7 @@ export function App() {
               <SyncBar
                 selection={selection}
                 isTwoHandPiano={activeTrackIsTwoHand}
+                isPercussion={activeTrackIsPercussion}
                 activeTrackName={isMultiTrack ? (activeTrack?.name ?? null) : null}
                 solfegeMode={prefs.solfegeMode}
                 followHand={prefs.followHand}
@@ -3817,6 +3998,7 @@ export function App() {
         onSelectScore={(id) => selectScoreById(id)}
         onCreateBlank={() => void handleCreateBlank()}
         onCreateBlankDuet={() => void handleCreateBlankDuet()}
+        onCreateBlankBand={() => void handleCreateBlankBand()}
         onToggleFavorite={(id) => void handleToggleFavorite(id)}
         onShareScore={(score) => {
           setLibraryOpen(false);
@@ -3890,6 +4072,9 @@ export function App() {
         activeSoundFontId={activeSoundFontId}
         switchingId={switchingSfId}
         playerReady={playerReady}
+        scoreRequiresGm={scoreRequiresGm}
+        activeSoundFontSupportsGm={activeSoundFontSupportsGm}
+        nonPianoSummary={nonPianoSummary}
         cachedMetas={soundFontMetas}
         activeDownload={activeSfDownload}
         statusMsg={sfStatusMsg}

@@ -182,9 +182,11 @@ export function buildMultiTrackPianoMidi(
     for (let ti = 0; ti < origTracks.length; ti++) {
       const origTrack = origTracks[ti];
       const isPercussion = Boolean(origTrack.isPercussion);
+      const isStringedOrTab =
+        !isPercussion && origTrack.staves.some((s) => Boolean(s.isStringed || s.showTablature));
       const trackName = (origTrack.name || origTrack.shortName || `声部 ${ti + 1}`).trim();
 
-      if (!isPercussion && origTrack.staves.length >= 2) {
+      if (!isPercussion && !isStringedOrTab && origTrack.staves.length >= 2) {
         const staves = [...origTrack.staves];
         const baseProgram = origTrack.playbackInfo.program;
         const baseVolume = origTrack.playbackInfo.volume;
@@ -672,6 +674,7 @@ export function unlockAudioOutput(api: alphaTab.AlphaTabApi | null): void {
 
 /**
  * Auditions one or more MIDI pitches immediately via alphaTab's loaded SoundFont.
+ * Routes percussion tracks to GM Channel 10 (index 9) so drum hits sound as drums.
  */
 export function auditionMidiNotes(
   api: alphaTab.AlphaTabApi | null,
@@ -679,6 +682,7 @@ export function auditionMidiNotes(
   durationMs = 520,
   velocity = 96,
   programOverride?: number,
+  isPercussion = false,
 ): void {
   const player = api?.player;
   if (!player || !api?.isReadyForPlayback || midiKeys.length === 0) return;
@@ -694,18 +698,20 @@ export function auditionMidiNotes(
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi);
   const tempo = 120; // 1 quarter = 500ms = 960 ticks
   const ticks = Math.max(240, Math.round((durationMs / 500) * 960));
-  const program =
-    typeof programOverride === 'number' && Number.isFinite(programOverride)
+  const ch = isPercussion ? PERCUSSION_CHANNEL : 0;
+  const program = isPercussion
+    ? 0
+    : typeof programOverride === 'number' && Number.isFinite(programOverride)
       ? programOverride
       : (api.score?.tracks[0]?.playbackInfo?.program ?? 0);
 
   handler.addTempo(0, tempo);
-  handler.addProgramChange(0, 0, 0, program);
-  handler.addControlChange(0, 0, 0, 7, 127);
-  handler.addControlChange(0, 0, 0, 11, 127);
+  handler.addProgramChange(0, 0, ch, program);
+  handler.addControlChange(0, 0, ch, 7, 127);
+  handler.addControlChange(0, 0, ch, 11, 127);
 
   for (const key of uniqueKeys) {
-    handler.addNote(0, 0, ticks, key, velocity, 0);
+    handler.addNote(0, 0, ticks, key, velocity, ch);
   }
   handler.finishTrack(0, ticks + 120);
 

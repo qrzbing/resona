@@ -7,6 +7,8 @@ export type SoundFontFormat = 'sf2' | 'sf3';
 export type MidiSustainMode = 'note-extend' | 'cc64';
 export type WaitHandMode = 'auto' | 'rh' | 'lh' | 'both';
 export type GitProviderKind = 'github' | 'gitea';
+export type InstrumentFamily = 'piano' | 'guitar' | 'bass' | 'strings' | 'wind' | 'percussion' | 'other';
+export type TabDisplayMode = 'score-tab' | 'tab' | 'score';
 
 export interface GitRemoteEntry {
   path: string; // repo-relative path, e.g. "hoyomix/fontaine/song.atex"
@@ -80,6 +82,7 @@ export interface SoundFontCatalogItem {
   corsMirrorUrls?: string[];
   sourceLabel: string;
   directCors?: boolean;
+  isFullGm?: boolean;
 }
 
 export interface SoundFontMeta {
@@ -91,6 +94,8 @@ export interface SoundFontMeta {
   source: 'catalog' | 'custom';
   catalogId?: string;
   presetName?: string;
+  presetCount?: number;
+  hasPercussion?: boolean;
   addedAt: number;
 }
 
@@ -171,6 +176,8 @@ export interface NoteSyncEntry {
   noteIndex: number;
   midi: number;
   isTieDestination: boolean;
+  fret?: number | null;
+  stringNumber?: number | null; // 1-based guitar convention (1 = highest/thinnest string)
   from: number; // 0-based inclusive
   to: number; // 0-based exclusive
   line: number;
@@ -223,6 +230,10 @@ export interface ScoreTrackInfo {
   isTwoHandPiano: boolean;
   isPercussion: boolean;
   program: number;
+  instrumentFamily: InstrumentFamily;
+  hasTablature: boolean;
+  hasStandardNotation: boolean;
+  isStringed: boolean;
 }
 
 export interface TrackMixState {

@@ -5,7 +5,6 @@ import SCORE_RONDEAU from '../../scores/花与剑的轮舞.atex?raw';
 import SCORE_ORDER_IN_CHAOS from '../../scores/方寸颠倒.atex?raw';
 import SCORE_WIND_FAREWELL from '../../scores/风息的离别诗.atex?raw';
 import SCORE_TRIUMPH_ICE from '../../scores/冰湖上的凯旋礼.atex?raw';
-import SCORE_CANON_TWO_PIANOS from '../../scores/卡农_双钢琴.atex?raw';
 
 const PRESET_BASE_TIME = 1797613800000; // 2026-12-19, descending updatedAt preserves default display order
 
@@ -80,18 +79,6 @@ export const PRESET_SCORES: ScoreRecord[] = [
     createdAt: PRESET_BASE_TIME + 1000,
     updatedAt: PRESET_BASE_TIME + 1000,
   },
-  {
-    id: 'preset-canon-two-pianos',
-    presetKey: 'canon-two-pianos-v1',
-    title: '卡农 · 双钢琴联弹 (Canon in D · Two Pianos)',
-    alphaTex: SCORE_CANON_TWO_PIANOS.trim(),
-    notesMarkdown:
-      '## 双钢琴 / 多声部玩法指南\n\n- **切换视图**：点击五线谱顶部的 `总谱`、`Piano 1`、`Piano 2` 可随时在双钢琴总谱与单人分谱间切换。\n- **一键静音 / 独奏**：点声部芯片右侧的喇叭图标，或展开底部「声部与等待」面板调节各钢琴音量、独奏或左右手单独静音。\n- **互动等待合奏**：在「声部与等待」中将 `Piano 1` 静音、保留 `Piano 2` 发声并开启等待模式，即可由 Resona 扮演第二钢琴伴奏，等你弹对第一钢琴每个和弦后再同步推进。',
-    sourceFileName: '卡农_双钢琴.atex',
-    isPreset: true,
-    createdAt: PRESET_BASE_TIME + 500,
-    updatedAt: PRESET_BASE_TIME + 500,
-  },
 ];
 
 export const BLANK_SCORE_TEMPLATE = `\\title "新建钢琴练习"
@@ -141,3 +128,51 @@ export const BLANK_DUET_TEMPLATE = `\\title "新建双钢琴合奏"
   \\clef F4
 
   C3.1{spd spe} | G2.1{spd spe} |`;
+
+export const BLANK_BAND_TEMPLATE = `\\title "新建吉他与乐队合奏"
+\\tempo 96
+\\track ("Piano" "Pno")
+  \\instrument acousticgrandpiano
+  \\staff {score}
+  \\tuning piano
+  \\clef G2
+  \\ks G
+  \\ts (4 4)
+
+  B4.4 D5.4 G5.4 D5.4 | A4.4 D5.4 F#5.2 |
+
+  \\staff {score}
+  \\tuning piano
+  \\clef F4
+  \\ks G
+
+  (G2 D3 B3).1{spd spe} | (D2 A2 F#3).1{spd spe} |
+
+\\track ("Acoustic Guitar" "Gtr")
+  \\instrument acousticguitarsteel
+  \\staff {score tabs}
+  \\tuning (E4 B3 G3 D3 A2 E2)
+  \\ks G
+  \\chord ("G" 3 0 0 0 2 3)
+  \\chord ("D" 2 3 2 0 x x)
+
+  :8 3.6{ch "G"} 0.4 0.3 0.2 3.1 0.2 0.3 0.4 |
+  0.4{ch "D"} 2.3 3.2 2.1 3.2 2.3 0.4 2.3 |
+
+\\track ("Bass" "Bs")
+  \\instrument electricbassfinger
+  \\staff {score tabs}
+  \\tuning (G2 D2 A1 E1)
+  \\clef F4
+  \\ks G
+
+  3.4.2 0.2.2 | 0.2.2 0.3.2 |
+
+\\track ("Drums" "Dr")
+  \\instrument percussion
+  \\staff {score}
+  \\clef neutral
+  \\articulation defaults
+
+  :8 (kickhit hihatclosed).8 hihatclosed.8 (snarehit hihatclosed).8 hihatclosed.8 (kickhit hihatclosed).8 hihatclosed.8 (snarehit hihatclosed).8 hihatclosed.8 |
+  (kickhit hihatclosed).8 hihatclosed.8 (snarehit hihatclosed).8 hihatclosed.8 (kickhit hihatclosed).8 hihatclosed.8 (snarehit hihatclosed).8 hihatclosed.8 |`;

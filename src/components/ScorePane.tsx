@@ -15,6 +15,7 @@ import type {
   ScoreTrackInfo,
   ScoreViewMode,
   SyncIndex,
+  TabDisplayMode,
   ThemeMode,
   TrackMixState,
 } from '../types';
@@ -39,7 +40,12 @@ export interface ScorePaneHandle {
   stop: () => void;
   seekToTick: (tick: number) => void;
   syncCursorTick: (tick: number) => void;
-  auditionPitches: (midiKeys: number[], durationMs?: number, programOverride?: number) => void;
+  auditionPitches: (
+    midiKeys: number[],
+    durationMs?: number,
+    programOverride?: number,
+    isPercussion?: boolean,
+  ) => void;
   auditionPiano: () => void;
   loadSoundFont: (bytes: Uint8Array | null) => Promise<void>;
   unlockAudio: () => void;
@@ -58,6 +64,7 @@ interface ScorePaneProps {
   volumeToast: number | null;
   tracks: ScoreTrackInfo[];
   scoreViewMode: ScoreViewMode;
+  tabDisplayMode: TabDisplayMode;
   activeTrackIndex: number;
   trackMixes: Record<number, TrackMixState>;
   muteInternalSynth: boolean;
@@ -79,6 +86,7 @@ interface ScorePaneProps {
   onLayoutModeChange: (mode: ScoreLayoutMode) => void;
   onScoreScaleChange: (scale: number) => void;
   onScoreViewModeChange: (mode: ScoreViewMode) => void;
+  onTabDisplayModeChange: (mode: TabDisplayMode) => void;
   onToggleTrackMute: (trackIndex: number) => void;
   onSelectFromScore: (beatKey: string, noteKey: string | null) => void;
   onDoubleTapFromScore: (beatKey: string, tick: number) => void;
@@ -112,6 +120,40 @@ function resolveRenderTrackIndexes(
   const clamped = Math.max(0, Math.min(mode, trackCount - 1));
   return [clamped];
 }
+
+function applyTabDisplayModeToScore(
+  score: alphaTab.model.Score | null,
+  mode: TabDisplayMode,
+): boolean {
+  if (!score) return false;
+  let mutated = false;
+  for (const track of score.tracks) {
+    if (track.isPercussion) continue;
+    for (const staff of track.staves) {
+      if (!staff.isStringed) continue;
+      const nextScore = mode === 'score-tab' || mode === 'score';
+      const nextTab = mode === 'score-tab' || mode === 'tab';
+      if (staff.showStandardNotation !== nextScore || staff.showTablature !== nextTab) {
+        staff.showStandardNotation = nextScore;
+        staff.showTablature = nextTab;
+        mutated = true;
+      }
+    }
+  }
+  return mutated;
+}
+
+const TAB_DISPLAY_LABELS: Record<TabDisplayMode, string> = {
+  'score-tab': '谱+六线',
+  tab: '仅六线',
+  score: '仅五线',
+};
+
+const NEXT_TAB_DISPLAY_MODE: Record<TabDisplayMode, TabDisplayMode> = {
+  'score-tab': 'tab',
+  tab: 'score',
+  score: 'score-tab',
+};
 
 function applyThemeResources(settings: alphaTab.Settings, theme: ThemeMode): void {
   const res = settings.display.resources;
@@ -165,6 +207,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     volumeToast,
     tracks,
     scoreViewMode,
+    tabDisplayMode,
     activeTrackIndex,
     trackMixes,
     muteInternalSynth,
@@ -186,6 +229,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onLayoutModeChange,
     onScoreScaleChange,
     onScoreViewModeChange,
+    onTabDisplayModeChange,
     onToggleTrackMute,
     onSelectFromScore,
     onDoubleTapFromScore,
@@ -211,6 +255,8 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
   const scoreViewModeRef = useRef<ScoreViewMode>(scoreViewMode);
   scoreViewModeRef.current = scoreViewMode;
+  const tabDisplayModeRef = useRef<TabDisplayMode>(tabDisplayMode);
+  tabDisplayModeRef.current = tabDisplayMode;
   const tracksCountRef = useRef<number>(tracks.length);
   tracksCountRef.current = tracks.length;
 
@@ -348,7 +394,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     settings.player.enablePlaybackRangeSelection = false;
     settings.player.resetPlaybackRangeOnClick = false;
     settings.player.scrollElement = scrollEl;
-    settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
+    settings.player.scrollMode = alphaTab.ScrollMode.OffScreen;
     settings.player.scrollOffsetY = -24;
     settings.player.scrollOffsetX = -32;
 
@@ -406,6 +452,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
     api.soundFontLoaded.on(() => {
       setSfLoading(false);
+    });
+
+    api.scoreLoaded.on((loadedScore) => {
+      applyTabDisplayModeToScore(loadedScore, tabDisplayModeRef.current);
     });
 
     api.midiLoad.on((midiFile) => {
@@ -564,6 +614,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     const api = apiRef.current;
     if (!api || !validAlphaTex || validAlphaTex === lastLoadedTexRef.current) return;
     lastLoadedTexRef.current = validAlphaTex;
+    lastPlayedTickRef.current = 0;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+      scrollRef.current.scrollLeft = 0;
+    }
     const showNames = tracksCountRef.current > 1 && scoreViewModeRef.current === 'all';
     if (api.settings.notation.elements.get(alphaTab.NotationElement.TrackNames) !== showNames) {
       api.settings.notation.elements.set(alphaTab.NotationElement.TrackNames, showNames);
@@ -587,9 +642,21 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         ? [...api.score.tracks]
         : [api.score.tracks[Math.max(0, Math.min(scoreViewMode, trackCount - 1))]].filter(Boolean);
     if (targetTracks.length > 0) {
+      if (!isPlayingRef.current && lastPlayedTickRef.current === 0 && scrollRef.current) {
+        scrollRef.current.scrollTop = 0;
+      }
       api.renderTracks(targetTracks);
     }
   }, [scoreViewMode, tracks.length]);
+
+  // Apply TAB / standard notation display mode to stringed tracks without reloading MIDI
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api || !api.score) return;
+    if (applyTabDisplayModeToScore(api.score, tabDisplayMode)) {
+      api.render();
+    }
+  }, [tabDisplayMode]);
 
   // Update display settings (layoutMode, scoreScale, theme)
   useEffect(() => {
@@ -758,7 +825,14 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       } else {
         const top = scrollEl.scrollTop;
         const bottom = top + scrollEl.clientHeight;
-        if (primaryBounds.y < top + pad || primaryBounds.y + primaryBounds.h > bottom - pad) {
+        const isFirstBarTopVisible =
+          (selection.primaryBeat?.barIndex ?? 0) === 0 &&
+          top === 0 &&
+          primaryBounds.y < scrollEl.clientHeight * 0.68;
+        if (
+          !isFirstBarTopVisible &&
+          (primaryBounds.y < top + pad || primaryBounds.y + primaryBounds.h > bottom - pad)
+        ) {
           scrollEl.scrollTo({
             top: Math.max(0, primaryBounds.y - scrollEl.clientHeight * 0.35),
             behavior: 'smooth',
@@ -806,9 +880,21 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         if (!api || isPlayingRef.current) return;
         api.tickPosition = tick;
       },
-      auditionPitches(midiKeys: number[], durationMs?: number, programOverride?: number) {
+      auditionPitches(
+        midiKeys: number[],
+        durationMs?: number,
+        programOverride?: number,
+        isPercussion = false,
+      ) {
         maybeShowIosHint();
-        auditionMidiNotes(apiRef.current, midiKeys, durationMs, 96, programOverride);
+        auditionMidiNotes(
+          apiRef.current,
+          midiKeys,
+          durationMs,
+          96,
+          programOverride,
+          isPercussion,
+        );
       },
       auditionPiano() {
         maybeShowIosHint();
@@ -896,6 +982,8 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     const next = Math.round(Math.max(0.65, Math.min(1.3, scoreScale + delta)) * 20) / 20;
     onScoreScaleChange(next);
   };
+
+  const hasStringedTrack = tracks.some((t) => t.isStringed);
 
   return (
     <div className="score-pane">
@@ -991,6 +1079,17 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
             </span>
           )}
           <div className="score-mini-group">
+            {hasStringedTrack && (
+              <button
+                type="button"
+                className={`mini-icon-btn ${tabDisplayMode !== 'score-tab' ? 'is-tab-custom' : ''}`}
+                onClick={() => onTabDisplayModeChange(NEXT_TAB_DISPLAY_MODE[tabDisplayMode])}
+                title="切换吉他/贝斯谱面显示：五线+六线 / 仅六线 / 仅五线"
+                aria-label="切换六线谱显示模式"
+              >
+                <span>{TAB_DISPLAY_LABELS[tabDisplayMode]}</span>
+              </button>
+            )}
             <button
               type="button"
               className="mini-icon-btn"

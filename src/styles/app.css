@@ -1592,6 +1592,13 @@ button {
   color: var(--danger);
 }
 
+.drawer-alert.warn {
+  background: var(--lh-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--lh-border);
+  line-height: 1.45;
+}
+
 .drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -1962,6 +1969,18 @@ button {
   border-color: var(--accent);
 }
 
+.sf-tag-gm {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+}
+
+.sf-tag-piano {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border-color: var(--border-subtle);
+}
+
 .sf-active-badge {
   display: inline-flex;
   align-items: center;
@@ -2068,6 +2087,27 @@ button {
   background: var(--danger-bg);
   color: var(--danger);
   border-bottom-color: color-mix(in srgb, var(--danger) 28%, transparent);
+}
+
+.sf-auto-banner.is-gm-warn {
+  background: var(--lh-bg);
+  color: var(--text-primary);
+  border-bottom-color: var(--lh-border);
+}
+
+.sf-auto-banner.is-gm-warn .sf-auto-banner-inner {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+
+.sf-auto-banner.is-gm-warn .sf-auto-banner-text {
+  white-space: normal;
+  line-height: 1.38;
+  flex: 1 1 240px;
+}
+
+.sf-auto-banner.is-gm-warn .sf-auto-banner-actions {
+  flex-wrap: wrap;
 }
 
 /* Shared-link preview banner under TopBar */
@@ -4018,4 +4058,51 @@ button {
   font-weight: 700;
   color: var(--text-muted);
   margin-right: 2px;
+}
+
+.track-family-tag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.track-family-tag.is-guitar {
+  background: var(--lh-bg);
+  border-color: var(--lh-border);
+  color: var(--lh-solid);
+}
+
+.track-family-tag.is-bass {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+
+.track-family-tag.is-percussion {
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}
+
+.track-family-tag.is-strings,
+.track-family-tag.is-wind {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+  color: var(--ok);
+}
+
+.mini-icon-btn.is-tab-custom {
+  border-color: var(--rh-border);
+  background: var(--rh-bg);
+  color: var(--rh-solid);
+}
+
+.chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

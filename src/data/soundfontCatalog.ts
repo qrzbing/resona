@@ -3,16 +3,18 @@ import type { SoundFontCatalogItem } from '../types';
 
 export const BUILTIN_SOUNDFONT_ID = 'builtin-sonivox';
 export const DEFAULT_RECOMMENDED_SOUNDFONT_ID = 'musescore-general';
+export const DEFAULT_GM_SOUNDFONT_ID = 'generaluser-gs';
 
 export const BUILTIN_SOUNDFONT = {
   id: BUILTIN_SOUNDFONT_ID,
-  name: '内置轻量钢琴 (SONiVOX)',
+  name: '内置轻量全乐器 (SONiVOX)',
   shortName: 'SONiVOX',
   fileName: 'sonivox.sf2',
   format: 'sf2' as const,
   sizeBytes: 1_351_906,
-  style: '默认内置 · 极速启动',
-  description: '随应用附带的 1.3 MB 通用轻量音源，零下载即可播放，适合低内存设备或离线兜底。',
+  style: '默认内置 · 全乐器 GM 132 音色',
+  description: '随应用附带的 1.3 MB 完整 GM 轻量音源（含钢琴、吉他、贝斯、弦乐与鼓组），零下载离线可用。',
+  isFullGm: true,
 };
 
 export const SOUNDFONT_CATALOG: SoundFontCatalogItem[] = rawCatalog as SoundFontCatalogItem[];
