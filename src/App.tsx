@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Link2, Loader2, Sparkles, X } from 'lucide-react';
+import * as alphaTab from '@coderline/alphatab';
+import { Check, Link2, Loader2, Play, RotateCcw, SkipForward, Sparkles, Target, X } from 'lucide-react';
 import type {
   ActiveSelection,
   BackupPayload,
@@ -14,6 +15,7 @@ import type {
   SoundFontMeta,
   SyncIndex,
   UserPrefs,
+  WaitHandMode,
 } from './types';
 import {
   DEFAULT_MIDI_PREFS,
@@ -53,6 +55,14 @@ import {
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
 import { LivePianoEngine } from './engine/livePianoAudio';
 import { MetronomeClicker } from './engine/metronomeAudio';
+import { midiToScientific } from './engine/musicTheory';
+import {
+  IDLE_WAIT_SNAPSHOT,
+  WaitModeController,
+  describeWaitModePlan,
+  resolveEffectiveWaitHand,
+  type WaitModeSnapshot,
+} from './engine/waitMode';
 import {
   WebMidiController,
   isVirtualLoopbackPort,
@@ -65,10 +75,14 @@ import {
   type ShareEncodingMode,
 } from './engine/shareLink';
 import { TopBar } from './components/TopBar';
-import { ScorePane, type ScorePaneHandle } from './components/ScorePane';
+import { ScorePane, type ScorePaneHandle, type WaitHandVisualState } from './components/ScorePane';
 import { SyncBar } from './components/SyncBar';
 import { TextPane } from './components/TextPane';
-import { PianoKeyboard, type ActiveHandBeat } from './components/PianoKeyboard';
+import {
+  PianoKeyboard,
+  type ActiveHandBeat,
+  type WaitKeyboardFeedback,
+} from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { MidiDrawer } from './components/MidiDrawer';
@@ -224,6 +238,16 @@ export function App() {
   if (!metronomeRef.current) {
     metronomeRef.current = new MetronomeClicker();
   }
+  const [waitState, setWaitState] = useState<WaitModeSnapshot>(IDLE_WAIT_SNAPSHOT);
+  const waitStateRef = useRef<WaitModeSnapshot>(waitState);
+  waitStateRef.current = waitState;
+  const loadedMidiFileRef = useRef<alphaTab.midi.MidiFile | null>(null);
+  const waitAccLiveNotesRef = useRef<Set<number>>(new Set());
+  const waitCtrlRef = useRef<WaitModeController | null>(null);
+  const selectionRef = useRef<ActiveSelection>(selection);
+  selectionRef.current = selection;
+  const syncIndexRef = useRef<SyncIndex | null>(syncIndex);
+  syncIndexRef.current = syncIndex;
   const autoMidiReconnectRef = useRef(false);
   const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
   const [shareBannerNotice, setShareBannerNotice] = useState<
@@ -353,6 +377,23 @@ export function App() {
   const showKeyboard = prefs.keyboardVisible && editorMode === 'read';
   const countInEnabled = Boolean(prefs.countInEnabled);
   const metronomeEnabled = Boolean(prefs.metronomeEnabled);
+  const waitModeEnabled = Boolean(prefs.waitModeEnabled);
+  const waitHandMode: WaitHandMode = prefs.waitHandMode ?? 'auto';
+  const waitModeEnabledRef = useRef(waitModeEnabled);
+  waitModeEnabledRef.current = waitModeEnabled;
+  const isTwoHandPiano = syncIndex?.isTwoHandPiano ?? false;
+  const effectiveWaitHand = useMemo(
+    () => resolveEffectiveWaitHand(waitHandMode, isTwoHandPiano, muteRh, muteLh),
+    [waitHandMode, isTwoHandPiano, muteRh, muteLh],
+  );
+  const effectiveWaitHandRef = useRef(effectiveWaitHand);
+  effectiveWaitHandRef.current = effectiveWaitHand;
+  const waitPlan = useMemo(
+    () => describeWaitModePlan(effectiveWaitHand, isTwoHandPiano, muteRh, muteLh),
+    [effectiveWaitHand, isTwoHandPiano, muteRh, muteLh],
+  );
+  const waitPlanSummary = `${waitPlan.handLabel} · ${waitPlan.accompanimentLabel}`;
+  const effectiveIsPlaying = waitModeEnabled ? waitState.active : isPlaying;
 
   const midiPrefs: MidiPrefs = useMemo(
     () => ({ ...DEFAULT_MIDI_PREFS, ...(prefs.midi ?? {}) }),
@@ -409,6 +450,7 @@ export function App() {
           engine.unlock();
           engine.noteOn(midi, Math.max(0.15, vel));
         }
+        waitCtrlRef.current?.handlePlayerNoteOn(midi);
       },
       onNoteOff: (midi) => {
         midiInputSetRef.current.delete(midi);
@@ -416,6 +458,7 @@ export function App() {
         if (midiPrefsRef.current.midiInPlayLocalSound) {
           livePianoRef.current?.noteOff(midi);
         }
+        waitCtrlRef.current?.handlePlayerNoteOff(midi);
       },
       onSustainChange: (pressed) => {
         setMidiInputSustain(pressed);
@@ -456,6 +499,7 @@ export function App() {
     const onVisibilityChange = () => {
       if (document.hidden) {
         ctrl.releaseAllTrackedNotes();
+        waitCtrlRef.current?.pause();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -467,6 +511,125 @@ export function App() {
       metronomeRef.current?.dispose();
     };
   }, [getLivePiano, updateMidiPrefs]);
+
+  // Dedicated low-latency Wait Mode controller (shares external MIDI Out / LivePianoEngine / Metronome)
+  const releaseWaitAccompaniment = useCallback(() => {
+    if (isMidiOutActiveRef.current) {
+      midiCtrlRef.current?.releaseAllTrackedNotes();
+    }
+    if (waitAccLiveNotesRef.current.size > 0) {
+      for (const midi of waitAccLiveNotesRef.current) {
+        livePianoRef.current?.noteOff(midi);
+      }
+      waitAccLiveNotesRef.current.clear();
+    }
+  }, []);
+
+  const dispatchWaitAccompaniment = useCallback(
+    (events: alphaTab.midi.MidiEvent[]) => {
+      if (events.length === 0) return;
+      if (isMidiOutActiveRef.current) {
+        midiCtrlRef.current?.handlePlaybackMidiEvents(events);
+        return;
+      }
+      const engine = getLivePiano();
+      engine.unlock();
+      const NOTE_ON = alphaTab.midi.MidiEventType.NoteOn;
+      const NOTE_OFF = alphaTab.midi.MidiEventType.NoteOff;
+      for (const ev of events) {
+        if (ev.type === NOTE_ON) {
+          const nEv = ev as alphaTab.midi.NoteOnEvent;
+          if (nEv.noteVelocity <= 0) {
+            waitAccLiveNotesRef.current.delete(nEv.noteKey);
+            engine.noteOff(nEv.noteKey);
+          } else {
+            waitAccLiveNotesRef.current.add(nEv.noteKey);
+            const vel = Math.max(0.12, Math.min(1, (nEv.noteVelocity / 127) * 0.88));
+            engine.noteOn(nEv.noteKey, vel);
+          }
+        } else if (ev.type === NOTE_OFF) {
+          const nEv = ev as alphaTab.midi.NoteOffEvent;
+          waitAccLiveNotesRef.current.delete(nEv.noteKey);
+          engine.noteOff(nEv.noteKey);
+        }
+      }
+    },
+    [getLivePiano],
+  );
+
+  useEffect(() => {
+    const waitCtrl = new WaitModeController({
+      onStateChange: (snap) => {
+        setWaitState(snap);
+      },
+      onStepChange: (step) => {
+        const idx = syncIndexRef.current;
+        if (!idx) return;
+        const hand = effectiveWaitHandRef.current;
+        const preferred =
+          hand === 'lh'
+            ? (step.beats.find((b) => b.staffIndex === 1 && !b.isRest) ??
+              step.beats.find((b) => b.staffIndex === 1) ??
+              step.beats[0])
+            : (step.beats.find((b) => b.staffIndex === 0 && !b.isRest) ??
+              step.beats.find((b) => b.staffIndex === 0) ??
+              step.beats[0]);
+        if (preferred) {
+          setSelection(buildSelectionFromBeat(idx, preferred, null, 'wait'));
+        }
+        scoreRef.current?.syncCursorTick(step.absoluteTick);
+      },
+      onProgress: (current, end) => {
+        setProgress({ current, end: Math.max(1, end) });
+      },
+      onAccompanimentEvents: (events) => {
+        dispatchWaitAccompaniment(events);
+      },
+      onMetronomeClick: (beatIdx, isCountIn) => {
+        metronomeRef.current?.playClick(beatIdx === 0, isCountIn);
+      },
+      onReleaseAccompaniment: () => {
+        releaseWaitAccompaniment();
+      },
+    });
+    waitCtrlRef.current = waitCtrl;
+    if (syncIndexRef.current) {
+      waitCtrl.loadScore(syncIndexRef.current, loadedMidiFileRef.current);
+    }
+    return () => {
+      waitCtrl.dispose();
+      waitCtrlRef.current = null;
+    };
+  }, [dispatchWaitAccompaniment, releaseWaitAccompaniment]);
+
+  // Keep WaitModeController synced with latest parsed SyncIndex + MidiFile
+  useEffect(() => {
+    waitCtrlRef.current?.loadScore(syncIndex, loadedMidiFileRef.current);
+  }, [syncIndex]);
+
+  // Keep WaitModeController config live-updated mid-session
+  useEffect(() => {
+    waitCtrlRef.current?.updateConfig({
+      effectiveHand: effectiveWaitHand,
+      isDualChannel: isDualChannelMidi || isTwoHandPiano,
+      muteRh,
+      muteLh,
+      tempoRate: prefs.tempoRate,
+      countInEnabled,
+      metronomeEnabled,
+      loopRange,
+    });
+  }, [
+    effectiveWaitHand,
+    isDualChannelMidi,
+    isTwoHandPiano,
+    muteRh,
+    muteLh,
+    prefs.tempoRate,
+    countInEnabled,
+    metronomeEnabled,
+    loopRange,
+  ]);
 
   // Sync MIDI Out & MIDI In configurations to controller
   useEffect(() => {
@@ -514,6 +677,7 @@ export function App() {
 
   const needLivePianoBank =
     (showKeyboard && !isMidiOutActive) ||
+    (waitModeEnabled && !isMidiOutActive) ||
     (midiPrefs.midiInEnabled && midiPrefs.midiInPlayLocalSound && midiSnapshot.inputs.length > 0);
 
   // Lazily warm live polyphonic piano engine with the active SoundFont ONLY while needed,
@@ -568,6 +732,7 @@ export function App() {
 
   const handleLiveNoteOn = useCallback(
     (midi: number, velocity = 0.78) => {
+      waitCtrlRef.current?.handlePlayerNoteOn(midi);
       if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOn(midi, velocity)) {
         return;
       }
@@ -580,6 +745,7 @@ export function App() {
   );
 
   const handleLiveNoteOff = useCallback((midi: number) => {
+    waitCtrlRef.current?.handlePlayerNoteOff(midi);
     if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOff(midi)) {
       return;
     }
@@ -966,6 +1132,7 @@ export function App() {
       saveTimerRef.current = null;
     }
     scoreRef.current?.stop();
+    waitCtrlRef.current?.stop(false);
     setIsPlaying(false);
     setLoopRange(null);
     setMuteRh(false);
@@ -1202,12 +1369,69 @@ export function App() {
     [muteRh, muteLh],
   );
 
+  // Unified Play / Pause handler (routes to Wait Mode sequencer when Wait Mode is enabled)
+  const handlePlayPause = useCallback(() => {
+    metronomeRef.current?.unlock();
+    if (waitModeEnabledRef.current) {
+      if (waitCtrlRef.current?.isActive()) {
+        waitCtrlRef.current.pause();
+      } else {
+        if (isPlayingRef.current) {
+          scoreRef.current?.pause();
+        }
+        if (!isMidiOutActiveRef.current) {
+          getLivePiano().unlock();
+        }
+        const startTick = selectionRef.current.primaryBeat?.absoluteTick ?? 0;
+        waitCtrlRef.current?.start(startTick);
+      }
+      return;
+    }
+    scoreRef.current?.playPause();
+  }, [getLivePiano]);
+
+  const handleToggleWaitMode = useCallback(() => {
+    const next = !waitModeEnabledRef.current;
+    if (next) {
+      if (isPlayingRef.current) {
+        scoreRef.current?.pause();
+      }
+      updatePrefs({
+        waitModeEnabled: true,
+        ...(prefs.keyboardVisible ? {} : { keyboardVisible: true }),
+      });
+    } else {
+      waitCtrlRef.current?.stop(false);
+      updatePrefs({ waitModeEnabled: false });
+    }
+  }, [prefs.keyboardVisible, updatePrefs]);
+
+  const handleWaitHandModeChange = useCallback(
+    (mode: WaitHandMode) => {
+      updatePrefs({ waitHandMode: mode });
+      if (isTwoHandPiano) {
+        if (mode === 'rh') {
+          setMuteRh(true);
+          setMuteLh(false);
+        } else if (mode === 'lh') {
+          setMuteRh(false);
+          setMuteLh(true);
+        }
+      }
+    },
+    [isTwoHandPiano, updatePrefs],
+  );
+
   // 1. Score -> Text & Keyboard sync (single tap on staff)
   const handleSelectFromScore = useCallback(
     (beatKey: string, noteKey: string | null) => {
       if (!syncIndex) return;
       const beat = syncIndex.beatByKey.get(beatKey);
       if (!beat) return;
+      if (waitCtrlRef.current?.isActive()) {
+        waitCtrlRef.current.seekToTick(beat.absoluteTick);
+        return;
+      }
       const nextSel = buildSelectionFromBeat(syncIndex, beat, noteKey, 'score');
       setSelection(nextSel);
       scoreRef.current?.seekToTick(beat.absoluteTick);
@@ -1218,7 +1442,7 @@ export function App() {
     [syncIndex, isPlaying, auditionSelection],
   );
 
-  // Double tap on staff -> start continuous playback from that beat
+  // Double tap on staff -> start continuous playback (or Wait Mode) from that beat
   const handleDoubleTapFromScore = useCallback(
     (beatKey: string, tick: number) => {
       metronomeRef.current?.unlock();
@@ -1228,9 +1452,15 @@ export function App() {
           setSelection(buildSelectionFromBeat(syncIndex, beat, null, 'score'));
         }
       }
+      if (waitModeEnabledRef.current) {
+        if (isPlayingRef.current) scoreRef.current?.pause();
+        if (!isMidiOutActiveRef.current) getLivePiano().unlock();
+        waitCtrlRef.current?.start(tick);
+        return;
+      }
       scoreRef.current?.playFromTick(tick);
     },
-    [syncIndex],
+    [syncIndex, getLivePiano],
   );
 
   // 2. Text -> Score & Keyboard sync (tap token in Read mode, or move cursor in Edit mode)
@@ -1329,6 +1559,13 @@ export function App() {
   const handleStepBeat = useCallback(
     (delta: -1 | 1) => {
       if (!syncIndex || syncIndex.timeline.length === 0) return;
+      if (waitCtrlRef.current?.isActive()) {
+        if (delta === 1 && waitStateRef.current.phase === 'waiting') {
+          waitCtrlRef.current.skipCurrentCheckpoint();
+          return;
+        }
+        waitCtrlRef.current.pause();
+      }
       if (isPlaying) {
         scoreRef.current?.pause();
       }
@@ -1365,6 +1602,11 @@ export function App() {
       const targetBar = Math.max(0, Math.min(syncIndex.barCount - 1, curBar + delta));
       const step = syncIndex.timeline.find((s) => s.barIndex === targetBar);
       if (!step) return;
+
+      if (waitCtrlRef.current?.isActive()) {
+        waitCtrlRef.current.seekToTick(step.absoluteTick);
+        return;
+      }
 
       const preferred =
         prefs.followHand === 'lh'
@@ -1426,8 +1668,7 @@ export function App() {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) {
-          metronomeRef.current?.unlock();
-          scoreRef.current?.playPause();
+          handlePlayPause();
         }
         return;
       }
@@ -1446,7 +1687,7 @@ export function App() {
         return;
       }
 
-      if (isPlaying && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (effectiveIsPlaying && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         e.stopPropagation();
         adjustVolume(e.key === 'ArrowUp' ? 0.1 : -0.1);
@@ -1462,7 +1703,8 @@ export function App() {
     soundFontOpen,
     midiOpen,
     shareTarget,
-    isPlaying,
+    effectiveIsPlaying,
+    handlePlayPause,
     handleStepBar,
     adjustVolume,
   ]);
@@ -1698,7 +1940,46 @@ export function App() {
   const currentKeySig = selection.primaryBeat?.keySignature ?? 0;
   const primaryStaffIndex = selection.primaryBeat?.staffIndex ?? 0;
   const currentBarIndex = selection.primaryBeat?.barIndex ?? 0;
-  const isTwoHandPiano = syncIndex?.isTwoHandPiano ?? false;
+
+  const waitKeyboardFeedback: WaitKeyboardFeedback | null = useMemo(() => {
+    if (!waitModeEnabled) return null;
+    const isVisible = waitState.active || waitState.justMatchedMidis.length > 0;
+    if (!isVisible) return null;
+    return {
+      active: isVisible,
+      phase: waitState.phase === 'idle' ? 'playing' : waitState.phase,
+      effectiveHand: waitState.effectiveHand,
+      expectedMidis: waitState.expectedMidis,
+      expectedRhMidis: waitState.expectedRhMidis,
+      expectedLhMidis: waitState.expectedLhMidis,
+      matchedMidis: waitState.matchedMidis,
+      wrongMidis: waitState.wrongMidis,
+      justMatchedMidis: waitState.justMatchedMidis,
+    };
+  }, [waitModeEnabled, waitState]);
+
+  const waitRhStatus: WaitHandVisualState = useMemo(() => {
+    if (!waitModeEnabled || !waitState.active || waitState.expectedRhMidis.length === 0) {
+      return 'none';
+    }
+    if (waitState.wrongRhMidis.length > 0) return 'error';
+    if (waitState.expectedRhMidis.every((m) => waitState.matchedMidis.includes(m))) return 'done';
+    return waitState.phase === 'waiting' ? 'waiting' : 'none';
+  }, [waitModeEnabled, waitState]);
+
+  const waitLhStatus: WaitHandVisualState = useMemo(() => {
+    if (!waitModeEnabled || !waitState.active || waitState.expectedLhMidis.length === 0) {
+      return 'none';
+    }
+    if (waitState.wrongLhMidis.length > 0) return 'error';
+    if (waitState.expectedLhMidis.every((m) => waitState.matchedMidis.includes(m))) return 'done';
+    return waitState.phase === 'waiting' ? 'waiting' : 'none';
+  }, [waitModeEnabled, waitState]);
+
+  const waitAccuracyPct = useMemo(() => {
+    const attempts = waitState.hitsCount + waitState.mistakesCount;
+    return attempts > 0 ? Math.round((waitState.hitsCount / attempts) * 100) : null;
+  }, [waitState.hitsCount, waitState.mistakesCount]);
 
   // In edit mode, automatically collapse keyboard, force editor open, and compact score preview to ~36%
   const effectiveScoreFraction = editorMode === 'edit' ? 0.36 : prefs.splitRatio;
@@ -1746,6 +2027,7 @@ export function App() {
         }}
         onToggleEditorMode={() => {
           if (editorMode === 'read') {
+            waitCtrlRef.current?.stop(false);
             if (!prefs.editorVisible) updatePrefs({ editorVisible: true });
             setEditorMode('edit');
           } else {
@@ -1985,6 +2267,13 @@ export function App() {
                 ? `${selectedMidiOutPort.name} · Ch ${midiPrefs.midiOutChannel}`
                 : null
             }
+            waitModeBadge={waitModeEnabled ? `等待 · ${waitPlan.compactLabel}` : null}
+            waitSessionActive={waitModeEnabled && waitState.active}
+            waitRhStatus={waitRhStatus}
+            waitLhStatus={waitLhStatus}
+            waitWaiting={waitModeEnabled && waitState.active && waitState.phase === 'waiting'}
+            waitHasWrong={waitModeEnabled && waitState.active && waitState.wrongMidis.length > 0}
+            externalCountInBeat={waitState.active ? waitState.countInBeat : null}
             loopRange={loopRange}
             isEditMode={editorMode === 'edit'}
             hasSyntaxError={hasSyntaxError}
@@ -1999,6 +2288,10 @@ export function App() {
             onPlayerReadyChange={setPlayerReady}
             onProgressChange={(current, end) => setProgress({ current, end: Math.max(1, end) })}
             onDualChannelChange={setIsDualChannelMidi}
+            onMidiFileLoaded={(midiFile) => {
+              loadedMidiFileRef.current = midiFile;
+              waitCtrlRef.current?.loadScore(syncIndexRef.current, midiFile);
+            }}
             onMidiEventsPlayed={(events) => {
               midiCtrlRef.current?.handlePlaybackMidiEvents(events);
             }}
@@ -2055,12 +2348,159 @@ export function App() {
         )}
       </main>
 
+      {waitModeEnabled && editorMode === 'read' && (
+        <div
+          className={`wait-live-bar is-${waitState.phase} ${
+            waitState.wrongMidis.length > 0 ? 'has-wrong' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="wait-live-main">
+            <span className="wait-live-tag">
+              <Target size={12} />
+              <span>
+                {waitState.phase === 'waiting'
+                  ? '等待弹奏'
+                  : waitState.phase === 'count-in'
+                    ? `预备拍 ${waitState.countInBeat ?? ''}`
+                    : waitState.phase === 'playing'
+                      ? '跟弹中'
+                      : waitState.phase === 'finished'
+                        ? '练习完成'
+                        : '等待模式'}
+              </span>
+            </span>
+
+            {waitState.phase === 'finished' ? (
+              <span className="wait-live-summary">
+                命中 {waitState.hitsCount} · 失误 {waitState.mistakesCount}
+                {waitAccuracyPct !== null ? ` · 准确率 ${waitAccuracyPct}%` : ''} · 最高连击{' '}
+                {waitState.maxStreak}
+              </span>
+            ) : waitState.active && waitState.expectedMidis.length > 0 ? (
+              <span className="wait-note-chips">
+                {waitState.expectedLhMidis.length > 0 && (
+                  <>
+                    <span className="wait-hand-prefix lh">
+                      <i className="hand-dot lh" />左
+                    </span>
+                    {waitState.expectedLhMidis.map((m) => {
+                      const matched = waitState.matchedMidis.includes(m);
+                      return (
+                        <span
+                          key={`lh-${m}`}
+                          className={`wait-note-chip ${matched ? 'is-ok' : 'is-target-lh'}`}
+                        >
+                          {matched ? '✓ ' : ''}
+                          {midiToScientific(m, currentKeySig)}
+                        </span>
+                      );
+                    })}
+                  </>
+                )}
+                {waitState.expectedRhMidis.length > 0 && (
+                  <>
+                    {isTwoHandPiano && (
+                      <span className="wait-hand-prefix rh">
+                        <i className="hand-dot rh" />右
+                      </span>
+                    )}
+                    {waitState.expectedRhMidis.map((m) => {
+                      const matched = waitState.matchedMidis.includes(m);
+                      return (
+                        <span
+                          key={`rh-${m}`}
+                          className={`wait-note-chip ${matched ? 'is-ok' : 'is-target'}`}
+                        >
+                          {matched ? '✓ ' : ''}
+                          {midiToScientific(m, currentKeySig)}
+                        </span>
+                      );
+                    })}
+                  </>
+                )}
+                {waitState.wrongMidis.slice(0, 3).map((m) => (
+                  <span key={`w-${m}`} className="wait-note-chip is-err">
+                    ✗ {midiToScientific(m, currentKeySig)}
+                  </span>
+                ))}
+              </span>
+            ) : waitState.active ? (
+              <span className="wait-live-summary">{waitPlanSummary}</span>
+            ) : (
+              <span className="wait-live-summary">
+                {waitPlanSummary} · 点击播放或按空格开始
+              </span>
+            )}
+          </div>
+
+          <div className="wait-live-actions">
+            {waitState.active && (waitState.hitsCount > 0 || waitState.mistakesCount > 0) && (
+              <span className="wait-stat-pill">
+                连击 {waitState.streak}
+                {waitAccuracyPct !== null ? ` · ${waitAccuracyPct}%` : ''}
+              </span>
+            )}
+            {waitState.active && waitState.phase === 'waiting' && (
+              <button
+                type="button"
+                className="wait-act-btn"
+                onClick={() => waitCtrlRef.current?.skipCurrentCheckpoint()}
+                title="跳过当前音符继续推进"
+              >
+                <SkipForward size={12} />
+                <span>跳过</span>
+              </button>
+            )}
+            {!waitState.active && (
+              <button
+                type="button"
+                className="wait-act-btn is-primary"
+                onClick={() => {
+                  metronomeRef.current?.unlock();
+                  if (isPlayingRef.current) scoreRef.current?.pause();
+                  if (!isMidiOutActiveRef.current) getLivePiano().unlock();
+                  const fromTick =
+                    waitState.phase === 'finished'
+                      ? 0
+                      : (selectionRef.current.primaryBeat?.absoluteTick ?? 0);
+                  waitCtrlRef.current?.start(fromTick);
+                }}
+              >
+                {waitState.phase === 'finished' ? (
+                  <>
+                    <RotateCcw size={12} />
+                    <span>重练</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={12} />
+                    <span>开始</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn-xs"
+              onClick={handleToggleWaitMode}
+              title="关闭等待模式"
+              aria-label="关闭等待模式"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {showKeyboard && (
         <PianoKeyboard
           rhBeats={rhHandBeats}
           lhBeats={lhHandBeats}
           externalMidis={midiInputNotes}
           externalSustain={midiInputSustain}
+          waitFeedback={waitKeyboardFeedback}
           primaryStaffIndex={primaryStaffIndex}
           followHand={prefs.followHand}
           scoreMidiRange={scoreMidiRange}
@@ -2080,12 +2520,17 @@ export function App() {
 
       {editorMode === 'read' && (
         <PracticeBar
-          isPlaying={isPlaying}
+          isPlaying={effectiveIsPlaying}
           isReady={playerReady}
           isTwoHandPiano={isTwoHandPiano}
           tempoRate={prefs.tempoRate}
           countInEnabled={countInEnabled}
           metronomeEnabled={metronomeEnabled}
+          waitModeEnabled={waitModeEnabled}
+          waitHandMode={waitHandMode}
+          effectiveWaitHand={effectiveWaitHand}
+          waitWaiting={waitModeEnabled && waitState.active && waitState.phase === 'waiting'}
+          waitPlanSummary={waitPlanSummary}
           muteRh={muteRh}
           muteLh={muteLh}
           loopRange={loopRange}
@@ -2094,17 +2539,20 @@ export function App() {
           editorVisible={prefs.editorVisible}
           keyboardVisible={prefs.keyboardVisible}
           progressRatio={progress.current / progress.end}
-          onPlayPause={() => {
-            metronomeRef.current?.unlock();
-            scoreRef.current?.playPause();
-          }}
+          onPlayPause={handlePlayPause}
           onStepPrev={() => handleStepBeat(-1)}
           onStepNext={() => handleStepBeat(1)}
           onTempoRateChange={(rate) => updatePrefs({ tempoRate: rate })}
           onToggleCountIn={() => updatePrefs({ countInEnabled: !countInEnabled })}
           onToggleMetronome={() => updatePrefs({ metronomeEnabled: !metronomeEnabled })}
+          onToggleWaitMode={handleToggleWaitMode}
+          onWaitHandModeChange={handleWaitHandModeChange}
           onToggleMuteRh={() => setMuteRh((v) => !v)}
           onToggleMuteLh={() => setMuteLh((v) => !v)}
+          onResetHandMutes={() => {
+            setMuteRh(false);
+            setMuteLh(false);
+          }}
           onLoopRangeChange={setLoopRange}
           onToggleEditor={() => updatePrefs({ editorVisible: !prefs.editorVisible })}
           onToggleKeyboard={() => updatePrefs({ keyboardVisible: !prefs.keyboardVisible })}
@@ -2147,6 +2595,10 @@ export function App() {
         open={midiOpen}
         snapshot={midiSnapshot}
         midiPrefs={midiPrefs}
+        isTwoHandPiano={isTwoHandPiano}
+        waitModeEnabled={waitModeEnabled}
+        waitHandMode={waitHandMode}
+        waitPlanSummary={waitPlanSummary}
         countInEnabled={countInEnabled}
         metronomeEnabled={metronomeEnabled}
         liveInputMidis={midiInputNotes}
@@ -2157,6 +2609,8 @@ export function App() {
           await midiCtrlRef.current?.connect();
         }}
         onUpdateMidiPrefs={updateMidiPrefs}
+        onToggleWaitMode={handleToggleWaitMode}
+        onWaitHandModeChange={handleWaitHandModeChange}
         onToggleCountIn={() => updatePrefs({ countInEnabled: !countInEnabled })}
         onToggleMetronome={() => updatePrefs({ metronomeEnabled: !metronomeEnabled })}
         onTestOutput={() => {

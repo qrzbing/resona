@@ -60,6 +60,8 @@ export const DEFAULT_PREFS: UserPrefs = {
   iosMuteHintDismissed: false,
   countInEnabled: false,
   metronomeEnabled: false,
+  waitModeEnabled: false,
+  waitHandMode: 'auto',
   midi: DEFAULT_MIDI_PREFS,
 };
 

@@ -10,11 +10,24 @@ export interface ActiveHandBeat {
   lifting: boolean;
 }
 
+export interface WaitKeyboardFeedback {
+  active: boolean;
+  phase: 'count-in' | 'playing' | 'waiting' | 'finished';
+  effectiveHand: 'rh' | 'lh' | 'both';
+  expectedMidis: number[];
+  expectedRhMidis: number[];
+  expectedLhMidis: number[];
+  matchedMidis: number[];
+  wrongMidis: number[];
+  justMatchedMidis: number[];
+}
+
 interface PianoKeyboardProps {
   rhBeats: ActiveHandBeat[];
   lhBeats: ActiveHandBeat[];
   externalMidis?: number[];
   externalSustain?: boolean;
+  waitFeedback?: WaitKeyboardFeedback | null;
   primaryStaffIndex: number; // 0 = RH, 1 = LH
   followHand: FollowHandMode;
   scoreMidiRange: { min: number; max: number } | null;
@@ -126,6 +139,7 @@ export function PianoKeyboard({
   lhBeats,
   externalMidis = [],
   externalSustain = false,
+  waitFeedback = null,
   primaryStaffIndex,
   followHand,
   scoreMidiRange,
@@ -441,6 +455,33 @@ export function PianoKeyboard({
     return s;
   }, [lhBeats]);
 
+  const waitActive = Boolean(waitFeedback?.active);
+  const waitExpectedMidis = useMemo(
+    () => (waitActive && waitFeedback ? waitFeedback.expectedMidis : []),
+    [waitActive, waitFeedback],
+  );
+  const waitExpectedSet = useMemo(() => new Set(waitExpectedMidis), [waitExpectedMidis]);
+  const waitExpectedRhSet = useMemo(
+    () => new Set(waitActive && waitFeedback ? waitFeedback.expectedRhMidis : []),
+    [waitActive, waitFeedback],
+  );
+  const waitExpectedLhSet = useMemo(
+    () => new Set(waitActive && waitFeedback ? waitFeedback.expectedLhMidis : []),
+    [waitActive, waitFeedback],
+  );
+  const waitCorrectSet = useMemo(() => {
+    const s = new Set<number>();
+    if (waitActive && waitFeedback) {
+      for (const m of waitFeedback.matchedMidis) s.add(m);
+      for (const m of waitFeedback.justMatchedMidis) s.add(m);
+    }
+    return s;
+  }, [waitActive, waitFeedback]);
+  const waitWrongSet = useMemo(
+    () => new Set(waitActive && waitFeedback ? waitFeedback.wrongMidis : []),
+    [waitActive, waitFeedback],
+  );
+
 
   const scrollToMidis = useCallback(
     (midis: number[], behavior: ScrollBehavior = 'smooth') => {
@@ -470,9 +511,10 @@ export function PianoKeyboard({
     setScrollLeftState(el.scrollLeft);
   }, [keyXMap, fitAllMode, layout.totalWidth]);
 
-  // Smart auto-center: respects followHand & never jumps while user is actively holding keys
+  // Smart auto-center: respects followHand & prioritizes waiting targets during Wait Mode
   useEffect(() => {
-    if (!autoCenter || fitAllMode || scrollLocked || pressedMidis.length > 0) return;
+    if (!autoCenter || fitAllMode || scrollLocked) return;
+    if (!waitActive && pressedMidis.length > 0) return;
     const el = scrollRef.current;
     if (!el || layout.totalWidth <= el.clientWidth) return;
 
@@ -481,7 +523,9 @@ export function PianoKeyboard({
 
     let targetMidis: number[] = [];
 
-    if (followHand === 'rh' && rhMidis.length > 0) {
+    if (waitActive && waitExpectedMidis.length > 0) {
+      targetMidis = waitExpectedMidis;
+    } else if (followHand === 'rh' && rhMidis.length > 0) {
       targetMidis = rhMidis;
     } else if (followHand === 'lh' && lhMidis.length > 0) {
       targetMidis = lhMidis;
@@ -514,6 +558,8 @@ export function PianoKeyboard({
       el.scrollTo({ left: Math.max(0, midX - el.clientWidth / 2), behavior: 'smooth' });
     }
   }, [
+    waitActive,
+    waitExpectedMidis,
     rhMidis,
     lhMidis,
     primaryStaffIndex,
@@ -648,6 +694,43 @@ export function PianoKeyboard({
     const isPressed = combinedPressedSet.has(midi);
 
     const parts = [base];
+
+    if (waitActive) {
+      const isWrong = waitWrongSet.has(midi);
+      const isCorrect = waitCorrectSet.has(midi);
+      const isTarget = waitExpectedSet.has(midi);
+
+      if (isWrong) {
+        parts.push('is-wait-wrong');
+        return parts.join(' ');
+      }
+      if (isCorrect) {
+        parts.push('is-wait-correct');
+        return parts.join(' ');
+      }
+      if (isTarget) {
+        const wantRh = waitExpectedRhSet.has(midi);
+        const wantLh = waitExpectedLhSet.has(midi);
+        const handCls =
+          wantRh && wantLh
+            ? 'is-wait-both'
+            : wantLh || waitFeedback?.effectiveHand === 'lh'
+              ? 'is-wait-lh'
+              : 'is-wait-rh';
+        parts.push('is-wait-target', handCls);
+        if (waitFeedback?.phase === 'waiting') parts.push('is-wait-pulse');
+        return parts.join(' ');
+      }
+
+      // Accompaniment hand stays gently visible on non-target keys
+      if (isRh && isLh) parts.push('is-both', 'is-wait-accompaniment');
+      else if (isRh) parts.push('is-rh', 'is-wait-accompaniment');
+      else if (isLh) parts.push('is-lh', 'is-wait-accompaniment');
+
+      if (isPressed) parts.push('is-pressed');
+      return parts.join(' ');
+    }
+
     if (isRh && isLh) parts.push('is-both');
     else if (isRh) parts.push('is-rh');
     else if (isLh) parts.push('is-lh');
@@ -675,15 +758,69 @@ export function PianoKeyboard({
     <section className="piano-drawer" aria-label="虚拟钢琴键位条">
       <div className="piano-header">
         <div className="piano-legend">
-          <span className="legend-item">
-            <i className={`hand-dot rh ${rhStrike.active ? 'is-pulse' : ''}`} />
-            右手
-          </span>
-          <span className="legend-item">
-            <i className={`hand-dot lh ${lhStrike.active ? 'is-pulse' : ''}`} />
-            左手
-          </span>
-          {pressedLabel && <span className="pressed-pill">{pressedLabel}</span>}
+          {waitActive ? (
+            waitFeedback?.effectiveHand === 'both' ? (
+              <>
+                <span className="legend-item">
+                  <i className="hand-dot rh is-pulse" />
+                  右
+                </span>
+                <span className="legend-item">
+                  <i className="hand-dot lh is-pulse" />
+                  左
+                </span>
+                <span className="legend-item">
+                  <i className="hand-dot wait-ok" />
+                  对
+                </span>
+                <span className="legend-item">
+                  <i className="hand-dot wait-err" />
+                  错
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="legend-item">
+                  <i
+                    className={`hand-dot ${
+                      waitFeedback?.effectiveHand === 'lh' ? 'lh' : 'rh'
+                    } is-pulse`}
+                  />
+                  待弹
+                </span>
+                <span className="legend-item">
+                  <i className="hand-dot wait-ok" />
+                  弹对
+                </span>
+                <span className="legend-item">
+                  <i className="hand-dot wait-err" />
+                  弹错
+                </span>
+              </>
+            )
+          ) : (
+            <>
+              <span className="legend-item">
+                <i className={`hand-dot rh ${rhStrike.active ? 'is-pulse' : ''}`} />
+                右手
+              </span>
+              <span className="legend-item">
+                <i className={`hand-dot lh ${lhStrike.active ? 'is-pulse' : ''}`} />
+                左手
+              </span>
+            </>
+          )}
+          {pressedLabel && (
+            <span
+              className={`pressed-pill ${
+                waitActive && combinedPressedMidis.some((m) => waitWrongSet.has(m))
+                  ? 'is-wrong'
+                  : ''
+              }`}
+            >
+              {pressedLabel}
+            </span>
+          )}
         </div>
         <div className="piano-header-actions">
           <button
@@ -783,34 +920,45 @@ export function PianoKeyboard({
             onPointerMove={handleKeysPointerMove}
             onContextMenu={(e) => e.preventDefault()}
           >
-            {layout.whiteKeys.map((k) => (
-              <button
-                key={k.midi}
-                type="button"
-                data-midi={k.midi}
-                className={getKeyClass(k.midi, 'pkey-white')}
-                style={{ left: `${k.left}px`, width: `${k.width}px` }}
-                onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
-                aria-label={midiToScientific(k.midi, keySignature)}
-              >
-                {k.anchorLabel && (
-                  <span className={`pkey-anchor ${k.midi === 60 ? 'is-middle-c' : ''}`}>
-                    {k.anchorLabel}
-                  </span>
-                )}
-              </button>
-            ))}
-            {layout.blackKeys.map((k) => (
-              <button
-                key={k.midi}
-                type="button"
-                data-midi={k.midi}
-                className={getKeyClass(k.midi, 'pkey-black')}
-                style={{ left: `${k.left}px`, width: `${k.width}px` }}
-                onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
-                aria-label={midiToScientific(k.midi, keySignature)}
-              />
-            ))}
+            {layout.whiteKeys.map((k) => {
+              const showWaitDot =
+                waitActive && waitExpectedSet.has(k.midi) && !waitCorrectSet.has(k.midi);
+              return (
+                <button
+                  key={k.midi}
+                  type="button"
+                  data-midi={k.midi}
+                  className={getKeyClass(k.midi, 'pkey-white')}
+                  style={{ left: `${k.left}px`, width: `${k.width}px` }}
+                  onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
+                  aria-label={midiToScientific(k.midi, keySignature)}
+                >
+                  {showWaitDot && <span className="pkey-wait-dot" aria-hidden="true" />}
+                  {k.anchorLabel && (
+                    <span className={`pkey-anchor ${k.midi === 60 ? 'is-middle-c' : ''}`}>
+                      {k.anchorLabel}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {layout.blackKeys.map((k) => {
+              const showWaitDot =
+                waitActive && waitExpectedSet.has(k.midi) && !waitCorrectSet.has(k.midi);
+              return (
+                <button
+                  key={k.midi}
+                  type="button"
+                  data-midi={k.midi}
+                  className={getKeyClass(k.midi, 'pkey-black')}
+                  style={{ left: `${k.left}px`, width: `${k.width}px` }}
+                  onPointerDown={(e) => handleKeyPointerDown(k.midi, e)}
+                  aria-label={midiToScientific(k.midi, keySignature)}
+                >
+                  {showWaitDot && <span className="pkey-wait-dot is-black" aria-hidden="true" />}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

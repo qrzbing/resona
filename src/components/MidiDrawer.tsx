@@ -7,11 +7,12 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Target,
   Timer,
   Volume2,
   X,
 } from 'lucide-react';
-import type { MidiPrefs } from '../types';
+import type { MidiPrefs, WaitHandMode } from '../types';
 import type { MidiSnapshot } from '../engine/webMidi';
 import { getRecommendedMidiChannel, pickPreferredOutputPort } from '../engine/webMidi';
 import { midiToScientific } from '../engine/musicTheory';
@@ -20,6 +21,10 @@ interface MidiDrawerProps {
   open: boolean;
   snapshot: MidiSnapshot;
   midiPrefs: MidiPrefs;
+  isTwoHandPiano: boolean;
+  waitModeEnabled: boolean;
+  waitHandMode: WaitHandMode;
+  waitPlanSummary: string;
   countInEnabled: boolean;
   metronomeEnabled: boolean;
   liveInputMidis: number[];
@@ -28,6 +33,8 @@ interface MidiDrawerProps {
   onClose: () => void;
   onConnect: () => Promise<void>;
   onUpdateMidiPrefs: (patch: Partial<MidiPrefs>) => void;
+  onToggleWaitMode: () => void;
+  onWaitHandModeChange: (mode: WaitHandMode) => void;
   onToggleCountIn: () => void;
   onToggleMetronome: () => void;
   onTestOutput: () => void;
@@ -40,10 +47,21 @@ const VELOCITY_PRESETS = [
   { label: '原力 100%', value: 1.0 },
 ];
 
+const WAIT_HAND_CHIPS: Array<{ value: WaitHandMode; label: string }> = [
+  { value: 'auto', label: '智能跟随' },
+  { value: 'rh', label: '练右手' },
+  { value: 'lh', label: '练左手' },
+  { value: 'both', label: '练双手' },
+];
+
 export function MidiDrawer({
   open,
   snapshot,
   midiPrefs,
+  isTwoHandPiano,
+  waitModeEnabled,
+  waitHandMode,
+  waitPlanSummary,
   countInEnabled,
   metronomeEnabled,
   liveInputMidis,
@@ -52,6 +70,8 @@ export function MidiDrawer({
   onClose,
   onConnect,
   onUpdateMidiPrefs,
+  onToggleWaitMode,
+  onWaitHandModeChange,
   onToggleCountIn,
   onToggleMetronome,
   onTestOutput,
@@ -448,7 +468,56 @@ export function MidiDrawer({
             </section>
           )}
 
-          {/* Section 3: Count-in & Metronome (works on all devices) */}
+          {/* Section 3: Interactive Wait Mode (Synthesia-style wait-for-note trainer) */}
+          <section className="sf-section">
+            <div className="sf-section-head">
+              <h3 className="sf-section-title">互动等待模式（Wait Mode）</h3>
+              <span className="sf-section-hint">按对推进 · 绿/红实时反馈</span>
+            </div>
+
+            <div className="midi-card">
+              <label className="midi-switch-row">
+                <input
+                  type="checkbox"
+                  checked={waitModeEnabled}
+                  onChange={() => {
+                    if (!waitModeEnabled && snapshot.supported && snapshot.status !== 'ready') {
+                      void onConnect();
+                    }
+                    onToggleWaitMode();
+                  }}
+                />
+                <span className="midi-switch-copy">
+                  <strong>
+                    <Target size={13} className="midi-inline-ico" /> 开启互动等待模式
+                  </strong>
+                  <small>
+                    光标走到目标音/和弦自动停住等你弹对再推进，并在屏幕琴键用绿/红实时反馈
+                  </small>
+                </span>
+              </label>
+
+              {isTwoHandPiano && (
+                <div className="midi-field">
+                  <span className="field-label">练习手别（当前：{waitPlanSummary}）</span>
+                  <div className="popover-chips">
+                    {WAIT_HAND_CHIPS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`chip-btn ${waitHandMode === opt.value ? 'is-active' : ''}`}
+                        onClick={() => onWaitHandModeChange(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Section 4: Count-in & Metronome (works on all devices) */}
           <section className="sf-section">
             <div className="sf-section-head">
               <h3 className="sf-section-title">练琴节拍辅助（全平台通用）</h3>

@@ -5,6 +5,7 @@ export type SolfegeMode = 'movable' | 'fixed';
 export type EditorMode = 'read' | 'edit';
 export type SoundFontFormat = 'sf2' | 'sf3';
 export type MidiSustainMode = 'note-extend' | 'cc64';
+export type WaitHandMode = 'auto' | 'rh' | 'lh' | 'both';
 
 export interface MidiPrefs {
   midiOutEnabled: boolean;
@@ -80,6 +81,8 @@ export interface UserPrefs {
   iosMuteHintDismissed?: boolean;
   countInEnabled?: boolean;
   metronomeEnabled?: boolean;
+  waitModeEnabled?: boolean;
+  waitHandMode?: WaitHandMode;
   midi?: Partial<MidiPrefs>;
 }
 
@@ -183,7 +186,7 @@ export interface ActiveSelection {
   lhBeats: BeatSyncEntry[];
   primaryBeat: BeatSyncEntry | null;
   primaryNote: NoteSyncEntry | null;
-  source: 'score' | 'text' | 'playback' | 'step' | 'init';
+  source: 'score' | 'text' | 'playback' | 'step' | 'wait' | 'init';
 }
 
 export interface LoopRange {

@@ -25,12 +25,15 @@ import {
 } from '../engine/handAudio';
 import { prepareSoundFontForAlphaTab } from '../engine/soundfontCompat';
 
+export type WaitHandVisualState = 'none' | 'waiting' | 'done' | 'error';
+
 export interface ScorePaneHandle {
   playPause: () => void;
   playFromTick: (tick: number) => void;
   pause: () => void;
   stop: () => void;
   seekToTick: (tick: number) => void;
+  syncCursorTick: (tick: number) => void;
   auditionPitches: (midiKeys: number[], durationMs?: number) => void;
   auditionPiano: () => void;
   loadSoundFont: (bytes: Uint8Array | null) => Promise<void>;
@@ -54,6 +57,13 @@ interface ScorePaneProps {
   countInEnabled: boolean;
   metronomeEnabled: boolean;
   midiOutActiveLabel?: string | null;
+  waitModeBadge?: string | null;
+  waitSessionActive?: boolean;
+  waitRhStatus?: WaitHandVisualState;
+  waitLhStatus?: WaitHandVisualState;
+  waitWaiting?: boolean;
+  waitHasWrong?: boolean;
+  externalCountInBeat?: number | null;
   loopRange: LoopRange | null;
   isEditMode: boolean;
   hasSyntaxError: boolean;
@@ -68,6 +78,7 @@ interface ScorePaneProps {
   onPlayerReadyChange: (ready: boolean) => void;
   onProgressChange: (currentTick: number, endTick: number) => void;
   onDualChannelChange?: (isDual: boolean) => void;
+  onMidiFileLoaded?: (midiFile: alphaTab.midi.MidiFile) => void;
   onMidiEventsPlayed?: (events: alphaTab.midi.MidiEvent[], isCountingIn: boolean) => void;
   onMetronomeClick?: (beatIndex: number, isCountIn: boolean) => void;
   onPlaybackReset?: () => void;
@@ -139,6 +150,13 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     countInEnabled,
     metronomeEnabled,
     midiOutActiveLabel,
+    waitModeBadge,
+    waitSessionActive = false,
+    waitRhStatus = 'none',
+    waitLhStatus = 'none',
+    waitWaiting = false,
+    waitHasWrong = false,
+    externalCountInBeat = null,
     loopRange,
     isEditMode,
     hasSyntaxError,
@@ -153,6 +171,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerReadyChange,
     onProgressChange,
     onDualChannelChange,
+    onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
     onPlaybackReset,
@@ -193,6 +212,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerReadyChange,
     onProgressChange,
     onDualChannelChange,
+    onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
     onPlaybackReset,
@@ -205,6 +225,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onPlayerReadyChange,
     onProgressChange,
     onDualChannelChange,
+    onMidiFileLoaded,
     onMidiEventsPlayed,
     onMetronomeClick,
     onPlaybackReset,
@@ -356,6 +377,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         isDualChannelRef.current = false;
       }
       callbacksRef.current.onDualChannelChange?.(isDualChannelRef.current);
+      callbacksRef.current.onMidiFileLoaded?.(midiFile);
     });
 
     api.midiLoaded.on((args) => {
@@ -632,8 +654,8 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         primaryBounds = { x: box.x, y: box.y, w: box.w, h: box.h };
       }
 
-      // Specific notehead highlight inside chord
-      if (isPrimary && selection.primaryNoteKey && bb.notes) {
+      // Specific notehead highlight inside chord (skip during Wait Mode so whole target beat/chord shines cleanly)
+      if (isPrimary && selection.primaryNoteKey && selection.source !== 'wait' && bb.notes) {
         const noteIdx = Number(selection.primaryNoteKey.split(':')[5]);
         const matchedNote = bb.notes.find((nb) => nb.note.index === noteIdx);
         if (matchedNote?.noteHeadBounds) {
@@ -653,11 +675,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
     setHighlightBoxes(boxes);
 
-    // Smoothly scroll score into view when driven from text editor or step controls
+    // Smoothly scroll score into view when driven from text editor, step controls, or wait mode
     if (
       primaryBounds &&
       scrollEl &&
-      (selection.source === 'text' || selection.source === 'step')
+      (selection.source === 'text' || selection.source === 'step' || selection.source === 'wait')
     ) {
       const pad = 36;
       if (layoutMode === 'horizontal') {
@@ -713,6 +735,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         const api = apiRef.current;
         if (!api) return;
         callbacksRef.current.onPlaybackReset?.();
+        api.tickPosition = tick;
+      },
+      syncCursorTick(tick: number) {
+        const api = apiRef.current;
+        if (!api || isPlayingRef.current) return;
         api.tickPosition = tick;
       },
       auditionPitches(midiKeys: number[], durationMs?: number) {
@@ -831,6 +858,14 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
             MIDI · {midiOutActiveLabel}
           </span>
         )}
+        {waitModeBadge && (
+          <span
+            className={`score-badge wait ${waitWaiting ? 'is-waiting' : ''} ${waitHasWrong ? 'is-error' : ''}`}
+            title="互动等待模式已开启"
+          >
+            {waitModeBadge}
+          </span>
+        )}
         <div className="score-mini-group">
           <button
             type="button"
@@ -896,10 +931,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       )}
 
       {/* Floating 1-bar Count-in visual beat indicator */}
-      {countInBeat !== null && (
+      {(externalCountInBeat ?? countInBeat) !== null && (
         <div className="countin-osd" role="status" aria-live="assertive">
           <span className="countin-osd-label">预备拍</span>
-          <span className="countin-osd-beat">{countInBeat}</span>
+          <span className="countin-osd-beat">{externalCountInBeat ?? countInBeat}</span>
         </div>
       )}
 
@@ -911,17 +946,36 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         <div className="score-stage">
           <div ref={hostRef} className="alphatab-host" />
           <div className="score-overlay" aria-hidden="true">
-            {highlightBoxes.map((b) => (
-              <div
-                key={b.id}
-                className={`score-hl score-hl-${b.kind} ${b.isPrimary ? 'is-primary' : 'is-companion'}`}
-                style={{
-                  transform: `translate3d(${b.x}px, ${b.y}px, 0)`,
-                  width: `${b.w}px`,
-                  height: `${b.h}px`,
-                }}
-              />
-            ))}
+            {highlightBoxes.map((b) => {
+              const handWaitStatus: WaitHandVisualState =
+                waitSessionActive && (b.kind === 'rh' || b.kind === 'lh')
+                  ? b.kind === 'lh'
+                    ? waitLhStatus
+                    : waitRhStatus
+                  : 'none';
+              const isTargetBox = waitSessionActive ? handWaitStatus !== 'none' : b.isPrimary;
+              const waitCls =
+                handWaitStatus === 'error'
+                  ? 'is-wait-error'
+                  : handWaitStatus === 'done'
+                    ? 'is-wait-done'
+                    : handWaitStatus === 'waiting'
+                      ? 'is-wait-waiting'
+                      : '';
+              return (
+                <div
+                  key={b.id}
+                  className={`score-hl score-hl-${b.kind} ${
+                    isTargetBox ? 'is-primary' : 'is-companion'
+                  } ${waitCls}`}
+                  style={{
+                    transform: `translate3d(${b.x}px, ${b.y}px, 0)`,
+                    width: `${b.w}px`,
+                    height: `${b.h}px`,
+                  }}
+                />
+              );
+            })}
           </div>
         </div>
       </div>
