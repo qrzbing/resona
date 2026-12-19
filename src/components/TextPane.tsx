@@ -228,7 +228,7 @@ export function TextPane({
           },
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !suppressTextSyncRef.current) {
             callbacksRef.current.onChange(update.state.doc.toString());
           }
           if (

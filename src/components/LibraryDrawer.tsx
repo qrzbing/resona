@@ -1,21 +1,38 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
+  CloudDownload,
+  Copy,
   Database,
   Download,
   FileCode2,
   FilePlus2,
   FileText,
+  Folder,
   FolderOpen,
+  GitBranch,
   Link2,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
+  Settings2,
   Share2,
   Star,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { BackupPayload, ScoreRecord } from '../types';
+import type {
+  BackupPayload,
+  GitProviderKind,
+  GitRemoteEntry,
+  GitSourceConfig,
+  ScoreRecord,
+} from '../types';
 import {
   exportAsAtex,
   exportAsMarkdown,
@@ -24,14 +41,36 @@ import {
   triggerFileDownload,
   type ParsedImportCandidate,
 } from '../engine/markdownCodec';
-import { extractShareToken } from '../engine/shareLink';
+import { copyTextToClipboard, extractShareToken } from '../engine/shareLink';
+import {
+  buildGiteaCorsSnippet,
+  formatGitSourceUrl,
+  parseGitSourceUrl,
+} from '../engine/gitSource';
 import { validateBackupPayload } from '../data/db';
+
+export interface GitSourceDraftInput {
+  id?: string;
+  name: string;
+  provider: GitProviderKind;
+  origin: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  subPath: string;
+  token?: string;
+  useChinaMirror?: boolean;
+}
 
 interface LibraryDrawerProps {
   open: boolean;
   scores: ScoreRecord[];
   activeScoreId: string | null;
   hasPresets: boolean;
+  gitSources: GitSourceConfig[];
+  gitSyncingSourceId: string | null;
+  gitOpeningKey: string | null;
+  gitBatchCache: { sourceId: string; done: number; total: number } | null;
   onClose: () => void;
   onSelectScore: (id: string) => void;
   onCreateBlank: () => void;
@@ -43,15 +82,54 @@ interface LibraryDrawerProps {
   onOpenShareLink: (rawInput: string) => Promise<void>;
   onExportBackup: () => Promise<void>;
   onRestoreBackup: (payload: BackupPayload, mode: 'merge' | 'overwrite') => Promise<void>;
+  onSaveGitSource: (
+    draft: GitSourceDraftInput,
+  ) => Promise<{ source: GitSourceConfig; totalAtexInRepo: number; truncated: boolean }>;
+  onSyncGitSource: (
+    sourceId: string,
+  ) => Promise<{
+    added: number;
+    updated: number;
+    total: number;
+    totalAtexInRepo: number;
+    truncated: boolean;
+  }>;
+  onDeleteGitSource: (sourceId: string, removeCachedScores: boolean) => Promise<void>;
+  onOpenRemoteScore: (
+    source: GitSourceConfig,
+    entry: GitRemoteEntry,
+    options?: { forceRefresh?: boolean },
+  ) => Promise<{ fromCache: boolean; offlineFallback?: boolean }>;
+  onBatchCacheGitSource: (
+    source: GitSourceConfig,
+    entries: GitRemoteEntry[],
+  ) => Promise<{ cached: number; skippedModified: number; failed: number; aborted: boolean }>;
+  onCancelBatchCache: () => void;
 }
 
-type DrawerTab = 'library' | 'import' | 'backup';
+type DrawerTab = 'library' | 'git' | 'import' | 'backup';
+
+const ALL_FOLDERS_KEY = '__ALL__';
+const ROOT_FOLDER_KEY = '__ROOT__';
+
+function formatSyncTime(ts?: number): string {
+  if (!ts) return '尚未同步';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return '刚刚同步';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  return new Date(ts).toLocaleDateString();
+}
 
 export function LibraryDrawer({
   open,
   scores,
   activeScoreId,
   hasPresets,
+  gitSources,
+  gitSyncingSourceId,
+  gitOpeningKey,
+  gitBatchCache,
   onClose,
   onSelectScore,
   onCreateBlank,
@@ -63,6 +141,12 @@ export function LibraryDrawer({
   onOpenShareLink,
   onExportBackup,
   onRestoreBackup,
+  onSaveGitSource,
+  onSyncGitSource,
+  onDeleteGitSource,
+  onOpenRemoteScore,
+  onBatchCacheGitSource,
+  onCancelBatchCache,
 }: LibraryDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('library');
   const [shareLinkInput, setShareLinkInput] = useState('');
@@ -74,14 +158,320 @@ export function LibraryDrawer({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Git sources tab state
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string>(ALL_FOLDERS_KEY);
+  const [gitSearch, setGitSearch] = useState('');
+  const [gitFormOpen, setGitFormOpen] = useState(false);
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [gitUrlInput, setGitUrlInput] = useState('');
+  const [gitProviderOverride, setGitProviderOverride] = useState<'auto' | GitProviderKind>('auto');
+  const [gitNameInput, setGitNameInput] = useState('');
+  const [gitBranchInput, setGitBranchInput] = useState('');
+  const [gitTokenInput, setGitTokenInput] = useState('');
+  const [gitChinaMirror, setGitChinaMirror] = useState(false);
+  const [gitFormSubmitting, setGitFormSubmitting] = useState(false);
+  const [corsCopied, setCorsCopied] = useState(false);
+
   const scoreFileInputRef = useRef<HTMLInputElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevOpenRef = useRef(false);
+
+  const localScores = useMemo(() => scores.filter((s) => !s.remoteSourceId), [scores]);
+
+  // When opening the drawer, land on Git tab automatically if the active score is from a Git source
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      const active = scores.find((s) => s.id === activeScoreId);
+      if (active?.remoteSourceId && gitSources.some((g) => g.id === active.remoteSourceId)) {
+        setTab('git');
+        setSelectedSourceId(active.remoteSourceId);
+        setGitFormOpen(false);
+      } else if (gitSources.length > 0 && (!selectedSourceId || !gitSources.some((g) => g.id === selectedSourceId))) {
+        setSelectedSourceId(gitSources[0].id);
+      }
+    }
+    prevOpenRef.current = open;
+  }, [open, activeScoreId, scores, gitSources, selectedSourceId]);
+
+  // Keep selectedSourceId valid if sources change
+  useEffect(() => {
+    if (gitSources.length === 0) {
+      setSelectedSourceId(null);
+    } else if (!selectedSourceId || !gitSources.some((g) => g.id === selectedSourceId)) {
+      setSelectedSourceId(gitSources[0].id);
+    }
+  }, [gitSources, selectedSourceId]);
+
+  const activeSource = useMemo(
+    () => gitSources.find((g) => g.id === selectedSourceId) ?? gitSources[0] ?? null,
+    [gitSources, selectedSourceId],
+  );
+
+  // Map cached ScoreRecords for the currently selected Git source by repo-relative path
+  const cachedByPath = useMemo(() => {
+    const map = new Map<string, ScoreRecord>();
+    if (!activeSource) return map;
+    for (const s of scores) {
+      if (s.remoteSourceId === activeSource.id && s.remotePath) {
+        map.set(s.remotePath, s);
+      }
+    }
+    return map;
+  }, [scores, activeSource]);
+
+  const folderSummary = useMemo(() => {
+    if (!activeSource) return { folders: [] as Array<{ key: string; label: string; count: number }>, hasSubfolders: false };
+    const counts = new Map<string, number>();
+    let rootCount = 0;
+    for (const e of activeSource.entries) {
+      if (!e.folder) {
+        rootCount += 1;
+      } else {
+        counts.set(e.folder, (counts.get(e.folder) ?? 0) + 1);
+      }
+    }
+    const sortedDirs = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+      .map(([dir, count]) => ({ key: dir, label: dir, count }));
+    const hasSubfolders = sortedDirs.length > 0;
+    const folders: Array<{ key: string; label: string; count: number }> = [
+      { key: ALL_FOLDERS_KEY, label: '全部', count: activeSource.entries.length },
+    ];
+    if (hasSubfolders && rootCount > 0) {
+      folders.push({ key: ROOT_FOLDER_KEY, label: '根目录', count: rootCount });
+    }
+    folders.push(...sortedDirs);
+    return { folders, hasSubfolders };
+  }, [activeSource]);
+
+  // Reset folder filter if switching to a source that doesn't have the selected folder
+  useEffect(() => {
+    if (
+      selectedFolder !== ALL_FOLDERS_KEY &&
+      !folderSummary.folders.some((f) => f.key === selectedFolder)
+    ) {
+      setSelectedFolder(ALL_FOLDERS_KEY);
+    }
+  }, [folderSummary.folders, selectedFolder]);
+
+  const filteredRemoteEntries = useMemo(() => {
+    if (!activeSource) return [] as GitRemoteEntry[];
+    const q = gitSearch.trim().toLowerCase();
+    const list = activeSource.entries.filter((e) => {
+      if (selectedFolder === ROOT_FOLDER_KEY && e.folder !== '') return false;
+      if (
+        selectedFolder !== ALL_FOLDERS_KEY &&
+        selectedFolder !== ROOT_FOLDER_KEY &&
+        e.folder !== selectedFolder
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const cached = cachedByPath.get(e.path);
+      return (
+        e.name.toLowerCase().includes(q) ||
+        e.path.toLowerCase().includes(q) ||
+        Boolean(cached?.title.toLowerCase().includes(q))
+      );
+    });
+
+    // Float favorited remote scores cleanly to the top within the active view
+    return [...list].sort((a, b) => {
+      const favA = Boolean(cachedByPath.get(a.path)?.favorite);
+      const favB = Boolean(cachedByPath.get(b.path)?.favorite);
+      if (favA !== favB) return favA ? -1 : 1;
+      return 0;
+    });
+  }, [activeSource, selectedFolder, gitSearch, cachedByPath]);
+
+  const sourceCacheStats = useMemo(() => {
+    if (!activeSource) return { cached: 0, updates: 0, pendingInView: 0 };
+    let cached = 0;
+    let updates = 0;
+    for (const e of activeSource.entries) {
+      const ex = cachedByPath.get(e.path);
+      if (ex) {
+        cached += 1;
+        if (!ex.remoteLocalModified && ex.remoteSha !== e.sha) {
+          updates += 1;
+        }
+      }
+    }
+    let pendingInView = 0;
+    for (const e of filteredRemoteEntries) {
+      const ex = cachedByPath.get(e.path);
+      if (!ex || (!ex.remoteLocalModified && ex.remoteSha !== e.sha)) {
+        pendingInView += 1;
+      }
+    }
+    return { cached, updates, pendingInView };
+  }, [activeSource, cachedByPath, filteredRemoteEntries]);
+
+  const liveParsedUrl = useMemo(() => {
+    if (!gitUrlInput.trim()) return { ok: false as const, error: null as string | null };
+    try {
+      const parsed = parseGitSourceUrl(gitUrlInput, gitProviderOverride);
+      return { ok: true as const, parsed };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : '链接解析失败',
+      };
+    }
+  }, [gitUrlInput, gitProviderOverride]);
 
   if (!open) return null;
 
   const clearFeedback = () => {
     setStatusMsg(null);
     setErrorMsg(null);
+  };
+
+  const openAddGitForm = () => {
+    clearFeedback();
+    setEditingSourceId(null);
+    setGitUrlInput('');
+    setGitProviderOverride('auto');
+    setGitNameInput('');
+    setGitBranchInput('');
+    setGitTokenInput('');
+    setGitChinaMirror(false);
+    setGitFormOpen(true);
+  };
+
+  const openEditGitForm = (source: GitSourceConfig) => {
+    clearFeedback();
+    setEditingSourceId(source.id);
+    setGitUrlInput(formatGitSourceUrl(source));
+    setGitProviderOverride(source.provider);
+    setGitNameInput(source.name);
+    setGitBranchInput(source.branch);
+    setGitTokenInput(source.token ?? '');
+    setGitChinaMirror(Boolean(source.useChinaMirror));
+    setGitFormOpen(true);
+  };
+
+  const handleSubmitGitForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    let parsed;
+    try {
+      parsed = parseGitSourceUrl(gitUrlInput, gitProviderOverride);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '仓库链接无效');
+      return;
+    }
+
+    setGitFormSubmitting(true);
+    try {
+      const res = await onSaveGitSource({
+        id: editingSourceId ?? undefined,
+        name: gitNameInput.trim() || parsed.suggestedName,
+        provider: parsed.provider,
+        origin: parsed.origin,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        branch: gitBranchInput.trim() || parsed.branch,
+        subPath: parsed.subPath,
+        token: gitTokenInput.trim() || undefined,
+        useChinaMirror: parsed.provider === 'github' ? gitChinaMirror : false,
+      });
+
+      setSelectedSourceId(res.source.id);
+      setSelectedFolder(ALL_FOLDERS_KEY);
+      setGitSearch('');
+      setGitFormOpen(false);
+      setEditingSourceId(null);
+
+      if (res.source.entries.length === 0 && res.source.subPath && res.totalAtexInRepo > 0) {
+        setErrorMsg(
+          `子目录「${res.source.subPath}」下未找到 .atex 文件（整个仓库共有 ${res.totalAtexInRepo} 首，请检查子目录路径与大小写）`,
+        );
+      } else if (res.source.entries.length === 0) {
+        setStatusMsg(`已连接「${res.source.name}」，但当前目录下暂未发现 .atex / .alphatex 文件`);
+      } else {
+        setStatusMsg(
+          `已连接「${res.source.name}」（分支 ${res.source.branch}），索引到 ${res.source.entries.length} 首曲谱${res.truncated ? '（仓库过大已截断）' : ''}`,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '连接 Git 仓库失败');
+    } finally {
+      setGitFormSubmitting(false);
+    }
+  };
+
+  const handleRefreshActiveSource = async () => {
+    if (!activeSource) return;
+    clearFeedback();
+    try {
+      const res = await onSyncGitSource(activeSource.id);
+      if (res.total === 0 && activeSource.subPath && res.totalAtexInRepo > 0) {
+        setErrorMsg(
+          `子目录「${activeSource.subPath}」下未找到 .atex 文件（整库共 ${res.totalAtexInRepo} 首）`,
+        );
+      } else {
+        const parts = [`共 ${res.total} 首`];
+        if (res.added > 0) parts.push(`新增 ${res.added}`);
+        if (res.updated > 0) parts.push(`更新 ${res.updated}`);
+        setStatusMsg(`目录同步完成：${parts.join(' · ')}`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '刷新目录失败');
+    }
+  };
+
+  const handleBatchCacheClick = async () => {
+    if (!activeSource) return;
+    clearFeedback();
+    const target = filteredRemoteEntries;
+    const res = await onBatchCacheGitSource(activeSource, target);
+    if (res.aborted) {
+      setStatusMsg(`已中止缓存（已完成 ${res.cached} 首）`);
+      return;
+    }
+    if (res.cached === 0 && res.failed === 0) {
+      setStatusMsg(
+        res.skippedModified > 0
+          ? `全部曲谱已是最新（保留了 ${res.skippedModified} 首本地修改）`
+          : '当前列表全部曲谱都已离线缓存且为最新',
+      );
+      return;
+    }
+    const summary = [`已离线缓存 ${res.cached} 首`];
+    if (res.skippedModified > 0) summary.push(`跳过 ${res.skippedModified} 首本地修改`);
+    if (res.failed > 0) summary.push(`${res.failed} 首失败`);
+    if (res.failed > 0 && res.cached === 0) {
+      setErrorMsg(`离线缓存失败（${res.failed} 首无法拉取，请检查网络或 Token）`);
+    } else {
+      setStatusMsg(summary.join(' · '));
+    }
+  };
+
+  const handleOpenRemoteClick = async (
+    entry: GitRemoteEntry,
+    options?: { forceRefresh?: boolean },
+  ) => {
+    if (!activeSource) return;
+    clearFeedback();
+    try {
+      const res = await onOpenRemoteScore(activeSource, entry, options);
+      if (res.offlineFallback) {
+        setStatusMsg(`当前离线，已打开本地缓存的「${entry.name}」`);
+      }
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `加载「${entry.name}」失败`);
+    }
+  };
+
+  const handleCopyGiteaCors = async () => {
+    const ok = await copyTextToClipboard(buildGiteaCorsSnippet());
+    if (ok) {
+      setCorsCopied(true);
+      window.setTimeout(() => setCorsCopied(false), 1800);
+    }
   };
 
   const handleParsedCandidates = (list: ParsedImportCandidate[]) => {
@@ -96,7 +486,6 @@ export function LibraryDrawer({
       setTab('library');
       return;
     }
-    // Multiple ```alphatex``` blocks -> let user pick which ones to batch-import
     setCandidates(list);
     setSelectedIdx(new Set(list.map((_, i) => i)));
   };
@@ -176,21 +565,34 @@ export function LibraryDrawer({
     }
   };
 
+  const showGitForm = gitFormOpen || gitSources.length === 0;
+  const isSyncingActive = Boolean(activeSource && gitSyncingSourceId === activeSource.id);
+  const activeBatch =
+    activeSource && gitBatchCache?.sourceId === activeSource.id ? gitBatchCache : null;
+  const effectivePreviewProvider: GitProviderKind = liveParsedUrl.ok
+    ? liveParsedUrl.parsed.provider
+    : gitProviderOverride === 'auto'
+      ? 'github'
+      : gitProviderOverride;
+
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer-sheet side-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
-            <h2 className="drawer-title">曲库与备份</h2>
-            <p className="drawer-sub">本地 IndexedDB 离线存储 · 共 {scores.length} 首</p>
+            <h2 className="drawer-title">曲库与同步</h2>
+            <p className="drawer-sub">
+              本地 {localScores.length} 首
+              {gitSources.length > 0 ? ` · ${gitSources.length} 个 Git 曲库` : ' · IndexedDB 离线存储'}
+            </p>
           </div>
           <button type="button" className="icon-btn-sm" onClick={onClose} aria-label="关闭抽屉">
             <X size={18} />
           </button>
         </div>
 
-        {/* Tab switcher */}
-        <div className="drawer-tabs" role="tablist">
+        {/* 4-tab switcher */}
+        <div className="drawer-tabs is-four" role="tablist">
           <button
             type="button"
             role="tab"
@@ -202,7 +604,20 @@ export function LibraryDrawer({
             }}
           >
             <FolderOpen size={14} />
-            <span>曲库</span>
+            <span>本地</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'git'}
+            className={`drawer-tab ${tab === 'git' ? 'is-active' : ''}`}
+            onClick={() => {
+              clearFeedback();
+              setTab('git');
+            }}
+          >
+            <GitBranch size={14} />
+            <span>Git</span>
           </button>
           <button
             type="button"
@@ -228,7 +643,7 @@ export function LibraryDrawer({
             }}
           >
             <Database size={14} />
-            <span>整库备份</span>
+            <span>备份</span>
           </button>
         </div>
 
@@ -236,7 +651,7 @@ export function LibraryDrawer({
         {errorMsg && <div className="drawer-alert err">{errorMsg}</div>}
 
         <div className="drawer-body">
-          {/* TAB 1: Library */}
+          {/* TAB 1: Local Library */}
           {tab === 'library' && (
             <div className="library-list-wrap">
               <div className="library-actions-row">
@@ -267,14 +682,17 @@ export function LibraryDrawer({
                 )}
               </div>
 
-              {scores.length === 0 && (
+              {localScores.length === 0 && (
                 <div className="info-card">
-                  <p>当前曲库为空，可点击上方「新建空白谱」，或切到「导入」页导入 `.atex` / `.md` 曲谱。</p>
+                  <p>
+                    当前本地曲库为空，可点击上方「新建空白谱」、切到「Git」连接远程仓库，或到「导入」页导入{' '}
+                    <code>.atex</code> / <code>.md</code>。
+                  </p>
                 </div>
               )}
 
               <ul className="score-list">
-                {scores.map((s) => {
+                {localScores.map((s) => {
                   const isActive = s.id === activeScoreId;
                   return (
                     <li key={s.id} className={`score-card ${isActive ? 'is-active' : ''}`}>
@@ -320,7 +738,7 @@ export function LibraryDrawer({
                           type="button"
                           className="card-tool-btn"
                           onClick={() => handleExportAtex(s)}
-                          title="导出为 .atex（Obsidian Tab Flow 原生纯曲谱文件，可跨笔记嵌入）"
+                          title="导出为 .atex（纯 alphaTex 曲谱文件）"
                         >
                           <FileCode2 size={14} />
                           <span>.atex</span>
@@ -357,7 +775,541 @@ export function LibraryDrawer({
             </div>
           )}
 
-          {/* TAB 2: Import (Share Link / .atex / .alphatex / .md / .txt / Paste) */}
+          {/* TAB 2: Git Remote Sources (GitHub + Self-Hosted Gitea / Forgejo) */}
+          {tab === 'git' && (
+            <div className="git-panel">
+              {/* Source switcher strip */}
+              {gitSources.length > 0 && (
+                <div className="git-source-strip">
+                  {gitSources.map((src) => {
+                    const isSelected = !showGitForm && activeSource?.id === src.id;
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        className={`git-source-pill ${isSelected ? 'is-active' : ''}`}
+                        onClick={() => {
+                          clearFeedback();
+                          setSelectedSourceId(src.id);
+                          setSelectedFolder(ALL_FOLDERS_KEY);
+                          setGitSearch('');
+                          setGitFormOpen(false);
+                        }}
+                      >
+                        <span className={`git-provider-dot is-${src.provider}`} />
+                        <span className="git-source-pill-name">{src.name}</span>
+                        <span className="git-source-pill-cnt">{src.entries.length}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`git-source-pill is-add ${gitFormOpen ? 'is-active' : ''}`}
+                    onClick={openAddGitForm}
+                  >
+                    <Plus size={13} />
+                    <span>添加仓库</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Add / Edit Git Source Form */}
+              {showGitForm && (
+                <form className="git-form-card" onSubmit={(e) => void handleSubmitGitForm(e)}>
+                  <div className="git-form-head">
+                    <div>
+                      <h4>{editingSourceId ? '编辑 Git 曲库源' : '连接 GitHub / 自建 Gitea 曲库'}</h4>
+                      <p>
+                        仅索引 <code>.atex</code> / <code>.alphatex</code> 曲谱，支持任意子目录与按 SHA 增量离线缓存。
+                      </p>
+                    </div>
+                    {gitSources.length > 0 && (
+                      <button
+                        type="button"
+                        className="icon-btn-xs"
+                        onClick={() => {
+                          setGitFormOpen(false);
+                          setEditingSourceId(null);
+                        }}
+                        aria-label="取消表单"
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="git-field">
+                    <label className="field-label" htmlFor="git-url-input">
+                      仓库或子目录链接：
+                    </label>
+                    <input
+                      id="git-url-input"
+                      type="text"
+                      className="share-link-input"
+                      value={gitUrlInput}
+                      onChange={(e) => setGitUrlInput(e.target.value)}
+                      placeholder="https://github.com/user/my-music/hoyomix 或自建 Gitea 地址"
+                      autoComplete="off"
+                      spellCheck={false}
+                      required
+                    />
+                    {liveParsedUrl.ok ? (
+                      <div className="git-url-preview is-ok">
+                        <span className={`git-badge is-${liveParsedUrl.parsed.provider}`}>
+                          {liveParsedUrl.parsed.provider === 'github' ? 'GitHub' : 'Gitea / Forgejo'}
+                        </span>
+                        <span>
+                          {liveParsedUrl.parsed.owner}/{liveParsedUrl.parsed.repo}
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {gitBranchInput.trim() || liveParsedUrl.parsed.branch
+                            ? `分支 ${gitBranchInput.trim() || liveParsedUrl.parsed.branch}`
+                            : '自动识别分支'}
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {liveParsedUrl.parsed.subPath
+                            ? `目录 /${liveParsedUrl.parsed.subPath}`
+                            : '整个仓库'}
+                        </span>
+                      </div>
+                    ) : liveParsedUrl.error ? (
+                      <div className="git-url-preview is-err">{liveParsedUrl.error}</div>
+                    ) : (
+                      <p className="git-field-hint">
+                        支持整库、<code>/tree/分支/子目录</code>、<code>/src/branch/分支/子目录</code>{' '}
+                        及简写子路径（如 <code>.../my-music/hoyomix</code>）。
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="git-provider-row">
+                    <span className="field-label">协议类型：</span>
+                    <div className="git-seg-group">
+                      {(
+                        [
+                          ['auto', '自动识别'],
+                          ['github', 'GitHub'],
+                          ['gitea', 'Gitea / Forgejo'],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`git-seg-btn ${gitProviderOverride === val ? 'is-active' : ''}`}
+                          onClick={() => setGitProviderOverride(val)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="git-form-grid">
+                    <div className="git-field">
+                      <label className="field-label" htmlFor="git-name-input">
+                        显示名称（可选）：
+                      </label>
+                      <input
+                        id="git-name-input"
+                        type="text"
+                        className="share-link-input"
+                        value={gitNameInput}
+                        onChange={(e) => setGitNameInput(e.target.value)}
+                        placeholder={
+                          liveParsedUrl.ok ? liveParsedUrl.parsed.suggestedName : '例如：HOYO-MiX 曲库'
+                        }
+                      />
+                    </div>
+                    <div className="git-field">
+                      <label className="field-label" htmlFor="git-branch-input">
+                        分支（可选）：
+                      </label>
+                      <input
+                        id="git-branch-input"
+                        type="text"
+                        className="share-link-input"
+                        value={gitBranchInput}
+                        onChange={(e) => setGitBranchInput(e.target.value)}
+                        placeholder={
+                          liveParsedUrl.ok && liveParsedUrl.parsed.branch
+                            ? liveParsedUrl.parsed.branch
+                            : '留空自动识别'
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="git-field">
+                    <label className="field-label" htmlFor="git-token-input">
+                      私有仓库 Access Token（公开库可留空）：
+                    </label>
+                    <input
+                      id="git-token-input"
+                      type="password"
+                      className="share-link-input"
+                      value={gitTokenInput}
+                      onChange={(e) => setGitTokenInput(e.target.value)}
+                      placeholder="只读 PAT / Gitea Token（仅存本机浏览器，不会随备份导出）"
+                      autoComplete="off"
+                    />
+                  </div>
+
+                  {effectivePreviewProvider === 'github' && !gitTokenInput.trim() && (
+                    <label className="git-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={gitChinaMirror}
+                        onChange={(e) => setGitChinaMirror(e.target.checked)}
+                      />
+                      <span>拉取公开曲谱时优先使用国内加速镜像（gh-proxy）</span>
+                    </label>
+                  )}
+
+                  <details className="git-help-details">
+                    <summary>内网 / Tailscale 自建 Gitea 跨域（CORS）配置参考</summary>
+                    <p>
+                      纯前端直连内网 HTTPS Gitea 不经过外部服务器；首次连接请在 Gitea 的{' '}
+                      <code>custom/conf/app.ini</code> 中开启 CORS 并重启：
+                    </p>
+                    <div className="git-code-box">
+                      <pre>{buildGiteaCorsSnippet()}</pre>
+                      <button
+                        type="button"
+                        className="card-tool-btn"
+                        onClick={() => void handleCopyGiteaCors()}
+                      >
+                        {corsCopied ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{corsCopied ? '已复制' : '复制'}</span>
+                      </button>
+                    </div>
+                  </details>
+
+                  <div className="library-actions-row">
+                    <button
+                      type="submit"
+                      className="primary-btn-sm"
+                      disabled={gitFormSubmitting || !gitUrlInput.trim()}
+                    >
+                      {gitFormSubmitting ? (
+                        <Loader2 size={14} className="sf-spin" />
+                      ) : (
+                        <GitBranch size={14} />
+                      )}
+                      <span>
+                        {gitFormSubmitting
+                          ? '索引中…'
+                          : editingSourceId
+                            ? '保存并刷新索引'
+                            : '连接并索引曲库'}
+                      </span>
+                    </button>
+                    {gitSources.length > 0 && (
+                      <button
+                        type="button"
+                        className="ghost-btn-sm"
+                        disabled={gitFormSubmitting}
+                        onClick={() => {
+                          setGitFormOpen(false);
+                          setEditingSourceId(null);
+                        }}
+                      >
+                        取消
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {/* Active Git Source Content */}
+              {!showGitForm && activeSource && (
+                <div className="git-active-wrap">
+                  <div className="git-source-summary">
+                    <div className="git-summary-top">
+                      <div className="git-summary-title-row">
+                        <span className={`git-badge is-${activeSource.provider}`}>
+                          {activeSource.provider === 'github' ? 'GitHub' : 'Gitea'}
+                        </span>
+                        <strong className="git-summary-name">{activeSource.name}</strong>
+                        {activeSource.token && (
+                          <span className="git-lock-tag" title="已配置私有库 Token">
+                            <Lock size={11} />
+                          </span>
+                        )}
+                      </div>
+                      <div className="git-summary-icon-actions">
+                        <button
+                          type="button"
+                          className="icon-btn-xs"
+                          onClick={() => openEditGitForm(activeSource)}
+                          title="编辑源配置"
+                          aria-label="编辑源配置"
+                        >
+                          <Settings2 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-xs danger"
+                          onClick={() => {
+                            const cachedCount = sourceCacheStats.cached;
+                            const msg =
+                              cachedCount > 0
+                                ? `确定移除「${activeSource.name}」吗？\n\n未修改的 ${cachedCount} 首离线缓存曲谱将被清理（本地编辑过的曲谱会自动保留在「本地」标签）。`
+                                : `确定移除 Git 曲库源「${activeSource.name}」吗？`;
+                            if (window.confirm(msg)) {
+                              clearFeedback();
+                              void onDeleteGitSource(activeSource.id, true).then(() => {
+                                setStatusMsg(`已移除曲库源「${activeSource.name}」`);
+                              });
+                            }
+                          }}
+                          title="移除该曲库源"
+                          aria-label="移除该曲库源"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="git-summary-meta">
+                      <span>
+                        {activeSource.owner}/{activeSource.repo} · {activeSource.branch || 'default'}
+                        {activeSource.subPath ? ` · /${activeSource.subPath}` : ''}
+                      </span>
+                      <span>
+                        {formatSyncTime(activeSource.lastSyncedAt)} · 已离线 {sourceCacheStats.cached}/
+                        {activeSource.entries.length} 首
+                        {sourceCacheStats.updates > 0 ? ` · ${sourceCacheStats.updates} 首有更新` : ''}
+                      </span>
+                    </div>
+
+                    {activeSource.lastSyncError && (
+                      <div className="git-inline-warn">
+                        上次同步失败：{activeSource.lastSyncError}（已缓存曲谱仍可离线打开）
+                      </div>
+                    )}
+
+                    <div className="git-summary-btns">
+                      <button
+                        type="button"
+                        className="ghost-btn-sm"
+                        disabled={isSyncingActive || Boolean(activeBatch)}
+                        onClick={() => void handleRefreshActiveSource()}
+                      >
+                        <RefreshCw size={13} className={isSyncingActive ? 'sf-spin' : ''} />
+                        <span>{isSyncingActive ? '同步中…' : '刷新目录'}</span>
+                      </button>
+
+                      {activeBatch ? (
+                        <button
+                          type="button"
+                          className="danger-btn-sm"
+                          onClick={onCancelBatchCache}
+                        >
+                          <Loader2 size={13} className="sf-spin" />
+                          <span>
+                            缓存中 {activeBatch.done}/{activeBatch.total}（取消）
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="primary-btn-sm"
+                          disabled={
+                            isSyncingActive ||
+                            filteredRemoteEntries.length === 0 ||
+                            sourceCacheStats.pendingInView === 0
+                          }
+                          onClick={() => void handleBatchCacheClick()}
+                          title="将当前列表内未缓存或有更新的曲谱批量拉取到本地 IndexedDB 供离线练琴"
+                        >
+                          <CloudDownload size={13} />
+                          <span>
+                            {sourceCacheStats.pendingInView === 0
+                              ? '已全部离线'
+                              : selectedFolder === ALL_FOLDERS_KEY
+                                ? `缓存全部 (${sourceCacheStats.pendingInView})`
+                                : `缓存此目录 (${sourceCacheStats.pendingInView})`}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Search & Subfolder filter bar */}
+                  {activeSource.entries.length > 0 && (
+                    <div className="git-filter-bar">
+                      {activeSource.entries.length > 4 && (
+                        <div className="git-search-box">
+                          <Search size={13} className="git-search-icon" />
+                          <input
+                            type="text"
+                            className="git-search-input"
+                            value={gitSearch}
+                            onChange={(e) => setGitSearch(e.target.value)}
+                            placeholder="筛选曲名或子目录…"
+                          />
+                          {gitSearch && (
+                            <button
+                              type="button"
+                              className="icon-btn-xs"
+                              onClick={() => setGitSearch('')}
+                              aria-label="清空搜索"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {folderSummary.hasSubfolders && (
+                        <div className="git-folder-chips">
+                          {folderSummary.folders.map((f) => (
+                            <button
+                              key={f.key}
+                              type="button"
+                              className={`git-folder-chip ${selectedFolder === f.key ? 'is-active' : ''}`}
+                              onClick={() => setSelectedFolder(f.key)}
+                            >
+                              {f.key !== ALL_FOLDERS_KEY && <Folder size={11} />}
+                              <span>{f.label}</span>
+                              <span className="git-folder-cnt">{f.count}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeSource.entries.length === 0 ? (
+                    <div className="info-card">
+                      <p>
+                        该目录暂未索引到 <code>.atex</code> / <code>.alphatex</code> 曲谱。可点击上方「编辑」核对子目录路径，或推送新谱后点击「刷新目录」。
+                      </p>
+                    </div>
+                  ) : filteredRemoteEntries.length === 0 ? (
+                    <div className="info-card">
+                      <p>没有匹配「{gitSearch}」的曲谱。</p>
+                    </div>
+                  ) : (
+                    <ul className="score-list">
+                      {filteredRemoteEntries.map((entry) => {
+                        const cached = cachedByPath.get(entry.path) ?? null;
+                        const isActive = Boolean(cached && cached.id === activeScoreId);
+                        const isOpening = gitOpeningKey === `${activeSource.id}:${entry.path}`;
+                        const isLocalModified = Boolean(cached?.remoteLocalModified);
+                        const hasUpdate = Boolean(
+                          cached && !isLocalModified && cached.remoteSha !== entry.sha,
+                        );
+                        const isCachedFresh = Boolean(
+                          cached && !isLocalModified && cached.remoteSha === entry.sha,
+                        );
+                        const displayTitle = cached?.title || entry.name;
+
+                        return (
+                          <li
+                            key={entry.path}
+                            className={`score-card git-score-card ${isActive ? 'is-active' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              className="score-card-main"
+                              disabled={isOpening}
+                              onClick={() => void handleOpenRemoteClick(entry)}
+                            >
+                              <div className="score-card-title-row">
+                                {isOpening && <Loader2 size={13} className="sf-spin" />}
+                                <span className="score-card-title">{displayTitle}</span>
+                                {isLocalModified ? (
+                                  <span className="tag-pill is-modified">本地已改</span>
+                                ) : hasUpdate ? (
+                                  <span className="tag-pill is-update">有更新</span>
+                                ) : isCachedFresh ? (
+                                  <span className="tag-pill is-cached">已离线</span>
+                                ) : (
+                                  <span className="tag-pill is-remote">
+                                    <Cloud size={10} />
+                                  </span>
+                                )}
+                              </div>
+                              <span className="score-card-meta">
+                                {entry.folder ? `${entry.folder}/` : ''}
+                                {entry.fileName}
+                                {entry.size > 0
+                                  ? ` · ${
+                                      entry.size < 1024
+                                        ? `${entry.size} B`
+                                        : `${(entry.size / 1024).toFixed(1)} KB`
+                                    }`
+                                  : ''}
+                              </span>
+                            </button>
+
+                            {cached && (
+                              <div className="score-card-tools">
+                                <button
+                                  type="button"
+                                  className={`card-tool-btn ${cached.favorite ? 'is-fav' : ''}`}
+                                  onClick={() => onToggleFavorite(cached.id)}
+                                  title="收藏置顶"
+                                  aria-label="收藏置顶"
+                                >
+                                  <Star size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="card-tool-btn is-share"
+                                  onClick={() => onShareScore(cached)}
+                                  title="生成压缩分享链接"
+                                >
+                                  <Share2 size={14} />
+                                  <span>分享</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="card-tool-btn"
+                                  onClick={() => handleExportAtex(cached)}
+                                  title="导出 .atex"
+                                >
+                                  <FileCode2 size={14} />
+                                  <span>.atex</span>
+                                </button>
+                                {(hasUpdate || isLocalModified) && (
+                                  <button
+                                    type="button"
+                                    className="card-tool-btn"
+                                    disabled={isOpening}
+                                    onClick={() => {
+                                      if (
+                                        isLocalModified &&
+                                        !window.confirm(
+                                          `确定用远程最新版本的「${entry.fileName}」覆盖你在本地的修改吗？`,
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      void handleOpenRemoteClick(entry, { forceRefresh: true });
+                                    }}
+                                    title={isLocalModified ? '放弃本地修改并重新拉取远程版本' : '拉取远程更新'}
+                                  >
+                                    <RefreshCw size={12} />
+                                    <span>{isLocalModified ? '重置为远程' : '更新'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: Import (Share Link / .atex / .alphatex / .md / .txt / Paste) */}
           {tab === 'import' && (
             <div className="import-panel">
               <div className="share-link-import-box">
@@ -496,13 +1448,13 @@ export function LibraryDrawer({
             </div>
           )}
 
-          {/* TAB 3: Full JSON Backup & Restore */}
+          {/* TAB 4: Full JSON Backup & Restore */}
           {tab === 'backup' && (
             <div className="backup-panel">
               <div className="info-card">
                 <p>
                   PWA 数据保存在本机浏览器 IndexedDB 中。定期导出单个 <code>.json</code>{' '}
-                  快照存到手机本地文件 / iCloud / 网盘，换手机或清理浏览器缓存后可一键无损恢复。
+                  快照存到手机本地文件 / iCloud / 网盘，换手机或清理浏览器缓存后可一键无损恢复（私有 Git Token 不会包含在导出文件中）。
                 </p>
               </div>
 

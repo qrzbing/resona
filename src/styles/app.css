@@ -1537,6 +1537,11 @@ button {
   background: var(--bg-elevated);
 }
 
+.drawer-tabs.is-four {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
 .drawer-tab {
   height: 34px;
   border-radius: 8px;
@@ -3189,4 +3194,435 @@ button {
     padding: 4px 7px;
     gap: 5px;
   }
+}
+
+/* =========================================================================
+   Git Remote Library Sources (GitHub + Self-Hosted Gitea / Forgejo)
+   ========================================================================= */
+.git-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.git-source-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.git-source-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.git-source-pill {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 195px;
+}
+
+.git-source-pill.is-active {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.git-source-pill.is-add {
+  border-style: dashed;
+  color: var(--accent);
+}
+
+.git-source-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-source-pill-cnt {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--bg-editor);
+  color: var(--text-muted);
+}
+
+.git-provider-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.git-provider-dot.is-github {
+  background: #6366f1;
+}
+.git-provider-dot.is-gitea {
+  background: #10b981;
+}
+
+.git-form-card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-editor);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.git-form-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-form-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.git-form-head p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.git-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.git-field-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.git-url-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.git-url-preview.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.git-url-preview.is-err {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.git-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.git-badge.is-github {
+  background: color-mix(in srgb, #6366f1 16%, transparent);
+  color: #4f46e5;
+}
+
+[data-theme='dark'] .git-badge.is-github {
+  color: #a5b4fc;
+}
+
+.git-badge.is-gitea {
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #047857;
+}
+
+[data-theme='dark'] .git-badge.is-gitea {
+  color: #6ee7b7;
+}
+
+.git-provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.git-seg-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.git-seg-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.git-seg-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.git-form-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 8px;
+}
+
+.git-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.git-help-details {
+  border: 1px dashed var(--border-strong);
+  border-radius: 9px;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+}
+
+.git-help-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.git-help-details p {
+  margin: 6px 0;
+  line-height: 1.45;
+}
+
+.git-code-box {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--bg-editor);
+  border: 1px solid var(--border-subtle);
+}
+
+.git-code-box pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.git-active-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.git-source-summary {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-editor);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.git-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.git-summary-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.git-summary-name {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-lock-tag {
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+}
+
+.git-summary-icon-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.icon-btn-xs.danger {
+  color: var(--danger);
+}
+
+.git-summary-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.git-inline-warn {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.git-summary-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.git-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.git-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-editor);
+}
+
+.git-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.git-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.git-folder-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.git-folder-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.git-folder-chip {
+  flex: 0 0 auto;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.git-folder-chip.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.git-folder-cnt {
+  opacity: 0.78;
+  font-size: 10.5px;
+}
+
+.tag-pill.is-cached {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+}
+
+.tag-pill.is-update {
+  background: color-mix(in srgb, var(--lh-solid) 16%, transparent);
+  color: var(--lh-solid);
+  border-color: var(--lh-border);
+}
+
+.tag-pill.is-modified {
+  background: var(--rh-bg);
+  color: var(--rh-solid);
+  border-color: var(--rh-border);
+}
+
+.tag-pill.is-remote {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
 }

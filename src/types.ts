@@ -6,6 +6,32 @@ export type EditorMode = 'read' | 'edit';
 export type SoundFontFormat = 'sf2' | 'sf3';
 export type MidiSustainMode = 'note-extend' | 'cc64';
 export type WaitHandMode = 'auto' | 'rh' | 'lh' | 'both';
+export type GitProviderKind = 'github' | 'gitea';
+
+export interface GitRemoteEntry {
+  path: string; // repo-relative path, e.g. "hoyomix/fontaine/song.atex"
+  folder: string; // folder relative to source subPath, e.g. "" or "fontaine"
+  name: string; // filename without .atex/.alphatex
+  fileName: string; // basename with extension
+  sha: string; // git blob SHA for incremental cache validation
+  size: number;
+}
+
+export interface GitSourceConfig {
+  id: string;
+  name: string;
+  provider: GitProviderKind;
+  origin: string; // e.g. "https://github.com" or "https://git.example.com"
+  owner: string;
+  repo: string;
+  branch: string; // empty before first sync -> auto-detected default branch
+  subPath: string; // normalized relative folder without leading/trailing slashes
+  token?: string; // optional PAT stored locally only (never included in JSON backups)
+  useChinaMirror?: boolean; // GitHub public raw mirror acceleration
+  lastSyncedAt?: number;
+  lastSyncError?: string | null;
+  entries: GitRemoteEntry[];
+}
 
 export interface MidiPrefs {
   midiOutEnabled: boolean;
@@ -60,6 +86,12 @@ export interface ScoreRecord {
   presetKey?: string;
   favorite?: boolean;
   lastBarIndex?: number;
+  remoteSourceId?: string;
+  remotePath?: string;
+  remoteSha?: string;
+  remoteFolder?: string;
+  remoteSyncedAt?: number;
+  remoteLocalModified?: boolean;
   createdAt: number;
   updatedAt: number;
 }

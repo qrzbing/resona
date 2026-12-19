@@ -1,5 +1,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { BackupPayload, MidiPrefs, ScoreRecord, SoundFontMeta, UserPrefs } from '../types';
+import type {
+  BackupPayload,
+  GitSourceConfig,
+  MidiPrefs,
+  ScoreRecord,
+  SoundFontMeta,
+  UserPrefs,
+} from '../types';
 import { PRESET_SCORES } from './presets';
 import { BUILTIN_SOUNDFONT_ID } from './soundfontCatalog';
 
@@ -26,10 +33,12 @@ interface PianoBoardDB extends DBSchema {
 const DB_NAME = 'piano-board-db';
 const DB_VERSION = 2;
 const PREFS_KEY = 'user-prefs';
+const GIT_SOURCES_KEY = 'git-sources-v1';
 const SEEDED_KEY = 'presets-seeded-v1';
 const SEEDED_PRESET_IDS_KEY = 'seeded-preset-ids-v2';
 const LS_SCORES_KEY = 'piano-board-fallback-scores-v1';
 const LS_PREFS_KEY = 'piano-board-fallback-prefs-v1';
+const LS_GIT_SOURCES_KEY = 'piano-board-fallback-git-sources-v1';
 const LS_SEEDED_IDS_KEY = 'piano-board-seeded-preset-ids-v2';
 
 export const DEFAULT_MIDI_PREFS: MidiPrefs = {
@@ -69,6 +78,7 @@ let dbPromise: Promise<IDBPDatabase<PianoBoardDB>> | null = null;
 let useFallbackStorage = false;
 let memoryScores: ScoreRecord[] = [...PRESET_SCORES];
 let memoryPrefs: UserPrefs = { ...DEFAULT_PREFS };
+let memoryGitSources: GitSourceConfig[] = [];
 const memorySoundFontMeta = new Map<string, SoundFontMeta>();
 const memorySoundFontBlobs = new Map<string, ArrayBuffer>();
 
@@ -378,6 +388,12 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
       presetKey: s.presetKey,
       favorite: Boolean(s.favorite),
       lastBarIndex: typeof s.lastBarIndex === 'number' ? s.lastBarIndex : undefined,
+      remoteSourceId: typeof s.remoteSourceId === 'string' ? s.remoteSourceId : undefined,
+      remotePath: typeof s.remotePath === 'string' ? s.remotePath : undefined,
+      remoteSha: typeof s.remoteSha === 'string' ? s.remoteSha : undefined,
+      remoteFolder: typeof s.remoteFolder === 'string' ? s.remoteFolder : undefined,
+      remoteSyncedAt: typeof s.remoteSyncedAt === 'number' ? s.remoteSyncedAt : undefined,
+      remoteLocalModified: Boolean(s.remoteLocalModified) || undefined,
       createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
       updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
     }));
@@ -458,6 +474,53 @@ export function generateSoundFontId(): string {
     return `sf-${crypto.randomUUID()}`;
   }
   return `sf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function generateGitSourceId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `git-${crypto.randomUUID()}`;
+  }
+  return `git-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function readFallbackGitSources(): GitSourceConfig[] {
+  try {
+    const raw = window.localStorage.getItem(LS_GIT_SOURCES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as GitSourceConfig[];
+      if (Array.isArray(parsed)) {
+        memoryGitSources = parsed;
+      }
+    }
+  } catch {
+    // ignore localStorage failure
+  }
+  return memoryGitSources;
+}
+
+function writeFallbackGitSources(list: GitSourceConfig[]): void {
+  memoryGitSources = [...list];
+  try {
+    window.localStorage.setItem(LS_GIT_SOURCES_KEY, JSON.stringify(memoryGitSources));
+  } catch {
+    // ignore
+  }
+}
+
+export async function listGitSources(): Promise<GitSourceConfig[]> {
+  const db = await getDb();
+  if (!db) return readFallbackGitSources();
+  const saved = (await db.get('meta', GIT_SOURCES_KEY)) as GitSourceConfig[] | undefined;
+  return Array.isArray(saved) ? saved : [];
+}
+
+export async function saveGitSources(sources: GitSourceConfig[]): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackGitSources(sources);
+    return;
+  }
+  await db.put('meta', sources, GIT_SOURCES_KEY);
 }
 
 export async function listSoundFontMetas(): Promise<SoundFontMeta[]> {

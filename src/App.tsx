@@ -8,6 +8,8 @@ import type {
   DiagnosticItem,
   EditorMode,
   FollowHandMode,
+  GitRemoteEntry,
+  GitSourceConfig,
   LoopRange,
   MidiPrefs,
   ScoreRecord,
@@ -23,13 +25,16 @@ import {
   createBackupPayload,
   deleteScore,
   deleteSoundFont,
+  generateGitSourceId,
   generateScoreId,
   generateSoundFontId,
   getSoundFontData,
   importBackupPayload,
   initLibrary,
+  listGitSources,
   listSoundFontMetas,
   restorePresets,
+  saveGitSources,
   savePrefs,
   saveScore,
   saveSoundFont,
@@ -53,6 +58,7 @@ import {
   type ParsedImportCandidate,
 } from './engine/markdownCodec';
 import { downloadCatalogSoundFont, inspectSoundFont } from './engine/soundfontCompat';
+import { fetchGitRawScore, syncGitSourceIndex } from './engine/gitSource';
 import { LivePianoEngine } from './engine/livePianoAudio';
 import { MetronomeClicker } from './engine/metronomeAudio';
 import { midiToScientific } from './engine/musicTheory';
@@ -84,7 +90,7 @@ import {
   type WaitKeyboardFeedback,
 } from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
-import { LibraryDrawer } from './components/LibraryDrawer';
+import { LibraryDrawer, type GitSourceDraftInput } from './components/LibraryDrawer';
 import { MidiDrawer } from './components/MidiDrawer';
 import { NotesDrawer } from './components/NotesDrawer';
 import { ShareSheet } from './components/ShareSheet';
@@ -185,6 +191,19 @@ function buildSelectionFromBeat(
 
 export function App() {
   const [scores, setScores] = useState<ScoreRecord[]>(PRESET_SCORES);
+  const scoresRef = useRef<ScoreRecord[]>(scores);
+  scoresRef.current = scores;
+  const [gitSources, setGitSources] = useState<GitSourceConfig[]>([]);
+  const gitSourcesRef = useRef<GitSourceConfig[]>(gitSources);
+  gitSourcesRef.current = gitSources;
+  const [gitSyncingSourceId, setGitSyncingSourceId] = useState<string | null>(null);
+  const [gitOpeningKey, setGitOpeningKey] = useState<string | null>(null);
+  const [gitBatchCache, setGitBatchCache] = useState<{
+    sourceId: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const gitBatchAbortRef = useRef<AbortController | null>(null);
   const [prefs, setPrefs] = useState<UserPrefs>(DEFAULT_PREFS);
 
   const initialAlphaTex = PRESET_SCORES[0]?.alphaTex ?? BLANK_SCORE_TEMPLATE;
@@ -308,15 +327,20 @@ export function App() {
     );
   }, [sharedPreview, scores]);
 
-  // Load IndexedDB library, cached soundfont metadata & user prefs asynchronously without blocking initial render
+  // Load IndexedDB library, cached soundfont metadata, git sources & user prefs asynchronously without blocking initial render
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([initLibrary(), listSoundFontMetas().catch(() => [] as SoundFontMeta[])])
-      .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas]) => {
+    void Promise.all([
+      initLibrary(),
+      listSoundFontMetas().catch(() => [] as SoundFontMeta[]),
+      listGitSources().catch(() => [] as GitSourceConfig[]),
+    ])
+      .then(([{ scores: dbScores, prefs: dbPrefs }, sfMetas, savedGitSources]) => {
         if (cancelled) return;
         setScores(dbScores);
         setPrefs(dbPrefs);
         setSoundFontMetas(sfMetas);
+        setGitSources(savedGitSources);
         setPrefsLoaded(true);
         // Do not clobber a shared link currently loading or being previewed
         if (pendingShareHashRef.current || sharedPreviewRef.current) {
@@ -1313,10 +1337,14 @@ export function App() {
           void saveScore(created);
           return;
         }
+        if (current.alphaTex === nextText) {
+          return;
+        }
         const updated: ScoreRecord = {
           ...current,
           alphaTex: nextText,
           title: parsedTitle || current.title,
+          remoteLocalModified: current.remoteSourceId ? true : current.remoteLocalModified,
           updatedAt: Date.now(),
         };
         setScores((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
@@ -1332,6 +1360,7 @@ export function App() {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (volumeToastTimerRef.current) window.clearTimeout(volumeToastTimerRef.current);
       if (shareNoticeTimerRef.current) window.clearTimeout(shareNoticeTimerRef.current);
+      gitBatchAbortRef.current?.abort();
     };
   }, []);
 
@@ -1802,6 +1831,372 @@ export function App() {
       selectScoreById(created[0].id, nextList);
     }
   };
+
+  const persistGitSources = useCallback(async (next: GitSourceConfig[]) => {
+    gitSourcesRef.current = next;
+    setGitSources(next);
+    await saveGitSources(next);
+  }, []);
+
+  const handleSaveGitSource = useCallback(
+    async (
+      draft: GitSourceDraftInput,
+    ): Promise<{ source: GitSourceConfig; totalAtexInRepo: number; truncated: boolean }> => {
+      const existing = draft.id
+        ? gitSourcesRef.current.find((s) => s.id === draft.id) ?? null
+        : null;
+      const sourceId = existing?.id ?? generateGitSourceId();
+      const candidate: GitSourceConfig = {
+        id: sourceId,
+        name: draft.name.trim() || (draft.subPath ? `${draft.repo} / ${draft.subPath}` : `${draft.owner}/${draft.repo}`),
+        provider: draft.provider,
+        origin: draft.origin,
+        owner: draft.owner,
+        repo: draft.repo,
+        branch: draft.branch.trim(),
+        subPath: draft.subPath,
+        token: draft.token?.trim() || undefined,
+        useChinaMirror: draft.provider === 'github' ? Boolean(draft.useChinaMirror) : false,
+        lastSyncedAt: existing?.lastSyncedAt,
+        lastSyncError: null,
+        entries: existing?.entries ?? [],
+      };
+
+      setGitSyncingSourceId(sourceId);
+      try {
+        const synced = await syncGitSourceIndex(candidate);
+        const finalized: GitSourceConfig = {
+          ...candidate,
+          branch: synced.branch,
+          entries: synced.entries,
+          lastSyncedAt: Date.now(),
+          lastSyncError: null,
+        };
+        const nextSources = existing
+          ? gitSourcesRef.current.map((s) => (s.id === sourceId ? finalized : s))
+          : [finalized, ...gitSourcesRef.current];
+        await persistGitSources(nextSources);
+        return {
+          source: finalized,
+          totalAtexInRepo: synced.totalAtexInRepo,
+          truncated: synced.truncated,
+        };
+      } finally {
+        setGitSyncingSourceId((cur) => (cur === sourceId ? null : cur));
+      }
+    },
+    [persistGitSources],
+  );
+
+  const handleSyncGitSource = useCallback(
+    async (
+      sourceId: string,
+    ): Promise<{
+      added: number;
+      updated: number;
+      total: number;
+      totalAtexInRepo: number;
+      truncated: boolean;
+    }> => {
+      const target = gitSourcesRef.current.find((s) => s.id === sourceId);
+      if (!target) {
+        throw new Error('找不到目标 Git 曲库源');
+      }
+      setGitSyncingSourceId(sourceId);
+      try {
+        const synced = await syncGitSourceIndex(target);
+        const prevMap = new Map(target.entries.map((e) => [e.path, e.sha]));
+        let added = 0;
+        let updated = 0;
+        for (const entry of synced.entries) {
+          const oldSha = prevMap.get(entry.path);
+          if (!oldSha) added += 1;
+          else if (oldSha !== entry.sha) updated += 1;
+        }
+        const finalized: GitSourceConfig = {
+          ...target,
+          branch: synced.branch,
+          entries: synced.entries,
+          lastSyncedAt: Date.now(),
+          lastSyncError: null,
+        };
+        const nextSources = gitSourcesRef.current.map((s) => (s.id === sourceId ? finalized : s));
+        await persistGitSources(nextSources);
+        return {
+          added,
+          updated,
+          total: synced.entries.length,
+          totalAtexInRepo: synced.totalAtexInRepo,
+          truncated: synced.truncated,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '同步目录失败';
+        const errored = gitSourcesRef.current.map((s) =>
+          s.id === sourceId ? { ...s, lastSyncError: msg } : s,
+        );
+        await persistGitSources(errored);
+        throw err;
+      } finally {
+        setGitSyncingSourceId((cur) => (cur === sourceId ? null : cur));
+      }
+    },
+    [persistGitSources],
+  );
+
+  const handleDeleteGitSource = useCallback(
+    async (sourceId: string, removeCachedScores: boolean) => {
+      if (gitBatchCache?.sourceId === sourceId) {
+        gitBatchAbortRef.current?.abort();
+      }
+      const nextSources = gitSourcesRef.current.filter((s) => s.id !== sourceId);
+      await persistGitSources(nextSources);
+
+      const curScores = scoresRef.current;
+      const matching = curScores.filter((s) => s.remoteSourceId === sourceId);
+      if (matching.length === 0) return;
+
+      const updatedScores: ScoreRecord[] = [];
+      let remainingCount = curScores.length;
+
+      for (const s of curScores) {
+        if (s.remoteSourceId !== sourceId) {
+          updatedScores.push(s);
+          continue;
+        }
+        const canDelete = removeCachedScores && !s.remoteLocalModified && remainingCount > 1;
+        if (canDelete) {
+          await deleteScore(s.id);
+          remainingCount -= 1;
+        } else {
+          // Detach from deleted remote source so local edits (or kept copies) stay safe in Local tab
+          const detached: ScoreRecord = {
+            ...s,
+            remoteSourceId: undefined,
+            remotePath: undefined,
+            remoteSha: undefined,
+            remoteFolder: undefined,
+            remoteSyncedAt: undefined,
+            remoteLocalModified: undefined,
+          };
+          await saveScore(detached);
+          updatedScores.push(detached);
+        }
+      }
+
+      scoresRef.current = updatedScores;
+      setScores(updatedScores);
+      if (
+        prefs.activeScoreId &&
+        !updatedScores.some((s) => s.id === prefs.activeScoreId) &&
+        updatedScores[0]
+      ) {
+        selectScoreById(updatedScores[0].id, updatedScores);
+      }
+    },
+    [gitBatchCache?.sourceId, persistGitSources, prefs.activeScoreId, selectScoreById],
+  );
+
+  const handleOpenRemoteScore = useCallback(
+    async (
+      source: GitSourceConfig,
+      entry: GitRemoteEntry,
+      options?: { forceRefresh?: boolean },
+    ): Promise<{ fromCache: boolean; offlineFallback?: boolean }> => {
+      const existing = scoresRef.current.find(
+        (s) => s.remoteSourceId === source.id && s.remotePath === entry.path,
+      );
+
+      if (existing && !options?.forceRefresh) {
+        if (existing.remoteLocalModified || existing.remoteSha === entry.sha) {
+          selectScoreById(existing.id, scoresRef.current);
+          return { fromCache: true };
+        }
+      }
+
+      const openKey = `${source.id}:${entry.path}`;
+      setGitOpeningKey(openKey);
+      try {
+        const rawText = (await fetchGitRawScore(source, entry)).trim();
+        if (!rawText) {
+          throw new Error(`远程文件「${entry.fileName}」内容为空`);
+        }
+        const title = extractAlphaTexTitle(rawText) || entry.name;
+        const now = Date.now();
+        const record: ScoreRecord = existing
+          ? {
+              ...existing,
+              title,
+              alphaTex: rawText,
+              sourceFileName: entry.fileName,
+              remoteSourceId: source.id,
+              remotePath: entry.path,
+              remoteSha: entry.sha,
+              remoteFolder: entry.folder,
+              remoteSyncedAt: now,
+              remoteLocalModified: false,
+              updatedAt: now,
+            }
+          : {
+              id: generateScoreId(),
+              title,
+              alphaTex: rawText,
+              notesMarkdown: '',
+              sourceFileName: entry.fileName,
+              remoteSourceId: source.id,
+              remotePath: entry.path,
+              remoteSha: entry.sha,
+              remoteFolder: entry.folder,
+              remoteSyncedAt: now,
+              remoteLocalModified: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+        await saveScore(record);
+        const nextList = existing
+          ? scoresRef.current.map((s) => (s.id === record.id ? record : s))
+          : [record, ...scoresRef.current];
+        scoresRef.current = nextList;
+        setScores(nextList);
+        selectScoreById(record.id, nextList);
+        return { fromCache: false };
+      } catch (err) {
+        if (existing && !options?.forceRefresh) {
+          selectScoreById(existing.id, scoresRef.current);
+          return { fromCache: true, offlineFallback: true };
+        }
+        throw err;
+      } finally {
+        setGitOpeningKey((cur) => (cur === openKey ? null : cur));
+      }
+    },
+    [selectScoreById],
+  );
+
+  const handleBatchCacheGitSource = useCallback(
+    async (
+      source: GitSourceConfig,
+      targetEntries: GitRemoteEntry[],
+    ): Promise<{ cached: number; skippedModified: number; failed: number; aborted: boolean }> => {
+      gitBatchAbortRef.current?.abort();
+      const controller = new AbortController();
+      gitBatchAbortRef.current = controller;
+
+      const existingMap = new Map<string, ScoreRecord>();
+      for (const s of scoresRef.current) {
+        if (s.remoteSourceId === source.id && s.remotePath) {
+          existingMap.set(s.remotePath, s);
+        }
+      }
+
+      let skippedModified = 0;
+      const queue: GitRemoteEntry[] = [];
+      for (const entry of targetEntries) {
+        const ex = existingMap.get(entry.path);
+        if (ex?.remoteLocalModified) {
+          skippedModified += 1;
+          continue;
+        }
+        if (ex && ex.remoteSha === entry.sha) {
+          continue;
+        }
+        queue.push(entry);
+      }
+
+      if (queue.length === 0) {
+        if (gitBatchAbortRef.current === controller) gitBatchAbortRef.current = null;
+        return { cached: 0, skippedModified, failed: 0, aborted: false };
+      }
+
+      setGitBatchCache({ sourceId: source.id, done: 0, total: queue.length });
+
+      let nextIndex = 0;
+      let done = 0;
+      let cached = 0;
+      let failed = 0;
+
+      const worker = async () => {
+        while (!controller.signal.aborted) {
+          const idx = nextIndex;
+          nextIndex += 1;
+          if (idx >= queue.length) break;
+          const entry = queue[idx];
+          try {
+            const rawText = (await fetchGitRawScore(source, entry, controller.signal)).trim();
+            if (!rawText) {
+              failed += 1;
+            } else {
+              const ex = scoresRef.current.find(
+                (s) => s.remoteSourceId === source.id && s.remotePath === entry.path,
+              );
+              const title = extractAlphaTexTitle(rawText) || entry.name;
+              const now = Date.now();
+              const record: ScoreRecord = ex
+                ? {
+                    ...ex,
+                    title,
+                    alphaTex: rawText,
+                    sourceFileName: entry.fileName,
+                    remoteSourceId: source.id,
+                    remotePath: entry.path,
+                    remoteSha: entry.sha,
+                    remoteFolder: entry.folder,
+                    remoteSyncedAt: now,
+                    remoteLocalModified: false,
+                    updatedAt: now,
+                  }
+                : {
+                    id: generateScoreId(),
+                    title,
+                    alphaTex: rawText,
+                    notesMarkdown: '',
+                    sourceFileName: entry.fileName,
+                    remoteSourceId: source.id,
+                    remotePath: entry.path,
+                    remoteSha: entry.sha,
+                    remoteFolder: entry.folder,
+                    remoteSyncedAt: now,
+                    remoteLocalModified: false,
+                    createdAt: now,
+                    updatedAt: now,
+                  };
+              await saveScore(record);
+              const nextList = ex
+                ? scoresRef.current.map((s) => (s.id === record.id ? record : s))
+                : [record, ...scoresRef.current];
+              scoresRef.current = nextList;
+              setScores(nextList);
+              cached += 1;
+            }
+          } catch {
+            if (!controller.signal.aborted) {
+              failed += 1;
+            }
+          } finally {
+            done += 1;
+            if (!controller.signal.aborted) {
+              setGitBatchCache({ sourceId: source.id, done, total: queue.length });
+            }
+          }
+        }
+      };
+
+      const concurrency = Math.min(4, queue.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      const aborted = controller.signal.aborted;
+      if (gitBatchAbortRef.current === controller) {
+        gitBatchAbortRef.current = null;
+      }
+      setGitBatchCache((cur) => (cur?.sourceId === source.id ? null : cur));
+      return { cached, skippedModified, failed, aborted };
+    },
+    [],
+  );
+
+  const handleCancelBatchCache = useCallback(() => {
+    gitBatchAbortRef.current?.abort();
+  }, []);
 
   const handleSaveNotes = (nextNotes: string) => {
     if (sharedPreviewRef.current) {
@@ -2564,6 +2959,10 @@ export function App() {
         scores={scores}
         activeScoreId={sharedPreview ? null : (activeScore?.id ?? null)}
         hasPresets={PRESET_SCORES.length > 0}
+        gitSources={gitSources}
+        gitSyncingSourceId={gitSyncingSourceId}
+        gitOpeningKey={gitOpeningKey}
+        gitBatchCache={gitBatchCache}
         onClose={() => setLibraryOpen(false)}
         onSelectScore={(id) => selectScoreById(id)}
         onCreateBlank={() => void handleCreateBlank()}
@@ -2579,6 +2978,12 @@ export function App() {
         onOpenShareLink={handleOpenShareLink}
         onExportBackup={handleExportBackup}
         onRestoreBackup={handleRestoreBackup}
+        onSaveGitSource={handleSaveGitSource}
+        onSyncGitSource={handleSyncGitSource}
+        onDeleteGitSource={handleDeleteGitSource}
+        onOpenRemoteScore={handleOpenRemoteScore}
+        onBatchCacheGitSource={handleBatchCacheGitSource}
+        onCancelBatchCache={handleCancelBatchCache}
       />
 
       <NotesDrawer
