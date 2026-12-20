@@ -4,6 +4,7 @@ import type {
   MeasureDiagnosis,
   PracticeTake,
   RecordingHandTarget,
+  StubbornProgressSummary,
   TakeAnalysisResult,
 } from '../recordingTypes';
 import type { BeatSyncEntry, SyncIndex } from '../types';
@@ -439,6 +440,7 @@ export function buildAiReviewMarkdown(
   analysis: TakeAnalysisResult,
   alphaTex: string,
   syncIndex: SyncIndex | null,
+  stubbornSummary?: StubbornProgressSummary | null,
 ): string {
   const tempoChanges = normalizeTempoChanges(take.clock.tempoChanges);
   const timeSignatures = normalizeTimeSignatures(take.clock.timeSignatures);
@@ -606,6 +608,51 @@ export function buildAiReviewMarkdown(
       }
       lines.push('');
     }
+  }
+
+  // 4.5 跨遍顽固错音与进步轨迹（可选，当存在 >= 2 遍同段对比数据时插入）
+  if (
+    stubbornSummary &&
+    stubbornSummary.takeCount >= 2 &&
+    (stubbornSummary.stubbornNotes.length > 0 || stubbornSummary.conqueredNotes.length > 0)
+  ) {
+    lines.push(`## 跨遍顽固错音与进步轨迹（近 ${stubbornSummary.takeCount} 遍同段聚合）`);
+    lines.push('');
+
+    if (stubbornSummary.latestDiff) {
+      const d = stubbornSummary.latestDiff;
+      const scoreDeltaStr = d.scoreDelta > 0 ? `+${d.scoreDelta}` : `${d.scoreDelta}`;
+      const errDeltaStr = d.errorCountDelta > 0 ? `+${d.errorCountDelta}` : `${d.errorCountDelta}`;
+      const jitterDeltaStr = formatSignedMs(d.jitterDeltaMs);
+      lines.push(
+        `- **进步对比（Take #${d.baseTakeNumber} → Take #${d.targetTakeNumber}）**：综合分 ${scoreDeltaStr} · 错漏音 ${errDeltaStr} · 节奏抖动 ${jitterDeltaStr}（修复 ${d.fixedNotes.length} 音 / 持续 ${d.persistentNotes.length} 音 / 回退 ${d.regressedNotes.length} 音）`,
+      );
+    }
+
+    if (stubbornSummary.suggestedLoop) {
+      const loop = stubbornSummary.suggestedLoop;
+      const loopRangeStr =
+        loop.startBar === loop.endBar
+          ? `M${loop.startBar + 1}`
+          : `M${loop.startBar + 1}–M${loop.endBar + 1}`;
+      lines.push(`- **建议重点循环段**：${loopRangeStr}`);
+    }
+
+    if (stubbornSummary.stubbornNotes.length > 0) {
+      lines.push('- **顽固错音 / 卡点**：');
+      for (const note of stubbornSummary.stubbornNotes.slice(0, 6)) {
+        lines.push(`  - ${note.summaryText}`);
+      }
+    }
+
+    if (stubbornSummary.conqueredNotes.length > 0) {
+      lines.push('- **已攻克亮点**：');
+      for (const note of stubbornSummary.conqueredNotes.slice(0, 4)) {
+        lines.push(`  - ${note.summaryText}`);
+      }
+    }
+
+    lines.push('');
   }
 
   // 5. 逐小节诊断概览表
