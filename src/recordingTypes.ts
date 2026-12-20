@@ -53,6 +53,8 @@ export interface RecordingClockContext {
   endBar: number; // 0-based inclusive
   tempoChanges: TempoSegment[];
   timeSignatures: TimeSigSegment[];
+  /** Optional snapshot of absolute bar start ticks (forward-compatible for Phase 2/3) */
+  barStartTicks?: number[];
 }
 
 export interface TakeQuickSummary {
@@ -69,6 +71,8 @@ export interface TakeQuickSummary {
 }
 
 export interface PracticeTake {
+  /** Forward-compatible schema version (set to 1 on newly saved takes) */
+  schemaVersion?: number;
   id: string;
   scoreId: string;
   scoreTitle: string;

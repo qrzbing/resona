@@ -8,6 +8,7 @@ import {
   RotateCcw,
   SkipForward,
   Sparkles,
+  Square,
   Target,
   Volume2,
   X,
@@ -36,12 +37,25 @@ import type {
   WaitHandMode,
 } from './types';
 import {
+  IDLE_RECORDER_SNAPSHOT,
+  IDLE_REPLAY_SNAPSHOT,
+  computeScoreHash,
+  type PracticeTake,
+  type RecorderLiveSnapshot,
+  type RecordingHandTarget,
+  type ReplayOutputTarget,
+  type ReplaySnapshot,
+  type TakeAnalysisResult,
+} from './recordingTypes';
+import {
   DEFAULT_MIDI_PREFS,
   DEFAULT_PREFS,
   createBackupPayload,
   deleteLocalDirHandle,
   deleteScore,
   deleteSoundFont,
+  deleteTake,
+  deleteTakesByScore,
   generateGitSourceId,
   generateLocalDirSourceId,
   generateScoreId,
@@ -53,6 +67,7 @@ import {
   listGitSources,
   listLocalDirSources,
   listSoundFontMetas,
+  listTakesByScore,
   restorePresets,
   saveGitSources,
   saveLocalDirHandle,
@@ -60,6 +75,8 @@ import {
   savePrefs,
   saveScore,
   saveSoundFont,
+  saveTake,
+  updateTake,
 } from './data/db';
 import {
   BLANK_BAND_TEMPLATE,
@@ -84,6 +101,7 @@ import {
 } from './engine/alphatexSync';
 import {
   extractAlphaTexTitle,
+  sanitizeFileName,
   triggerFileDownload,
   type ParsedImportCandidate,
 } from './engine/markdownCodec';
@@ -130,6 +148,13 @@ import {
   type MidiSnapshot,
 } from './engine/webMidi';
 import {
+  PracticeRecorderController,
+  RecordingPlaybackController,
+  extractClockFromMidiFile,
+} from './engine/practiceRecorder';
+import { analyzeTake } from './engine/takeAnalyzer';
+import { buildAiReviewMarkdown, exportTakeToStandardMidi } from './engine/takeExporter';
+import {
   decodeScoreShareInput,
   hasShareHash,
   type ShareEncodingMode,
@@ -144,6 +169,7 @@ import {
   type WaitKeyboardFeedback,
 } from './components/PianoKeyboard';
 import { PracticeBar } from './components/PracticeBar';
+import { RecordingDrawer } from './components/RecordingDrawer';
 import { LibraryDrawer, type GitSourceDraftInput } from './components/LibraryDrawer';
 import { MidiDrawer } from './components/MidiDrawer';
 import { NotesDrawer } from './components/NotesDrawer';
@@ -160,6 +186,78 @@ function clearShareHashInUrl(): void {
   if (typeof window === 'undefined') return;
   if (hasShareHash(window.location.hash)) {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
+}
+
+function resolveRecordingHandTarget(
+  waitHandMode: WaitHandMode,
+  isTwoHandTrack: boolean,
+  muteRh: boolean,
+  muteLh: boolean,
+  trackMuted = false,
+): RecordingHandTarget {
+  if (!isTwoHandTrack) return 'single';
+  if (waitHandMode !== 'auto') return waitHandMode;
+  if (trackMuted) return 'both';
+  if (muteRh && !muteLh) return 'rh';
+  if (muteLh && !muteRh) return 'lh';
+  return 'both';
+}
+
+function formatRecordingElapsedMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function formatRecordingScope(range: LoopRange | null): string {
+  if (!range) return '全曲';
+  if (range.startBar === range.endBar) return `M${range.startBar + 1} 循环连录`;
+  return `M${range.startBar + 1}–M${range.endBar + 1} 循环连录`;
+}
+
+function formatRecordingTargetBadge(
+  handTarget: RecordingHandTarget,
+  hasAccompaniment: boolean,
+  isMultiTrack: boolean,
+): string {
+  switch (handTarget) {
+    case 'rh':
+      return hasAccompaniment ? (isMultiTrack ? '右手·含伴奏' : '右手·左手伴奏') : '右手';
+    case 'lh':
+      return hasAccompaniment ? (isMultiTrack ? '左手·含伴奏' : '左手·右手伴奏') : '左手';
+    case 'both':
+      return hasAccompaniment ? '双手·合奏伴奏' : '双手';
+    case 'single':
+      return hasAccompaniment ? '单谱·含伴奏' : '单谱';
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback to execCommand below
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
   }
 }
 
@@ -324,7 +422,25 @@ export function App() {
   const [notesOpen, setNotesOpen] = useState(false);
   const [soundFontOpen, setSoundFontOpen] = useState(false);
   const [midiOpen, setMidiOpen] = useState(false);
+  const [recordingDrawerOpen, setRecordingDrawerOpen] = useState(false);
   const [shareTarget, setShareTarget] = useState<ScoreRecord | null>(null);
+  const [takes, setTakes] = useState<PracticeTake[]>([]);
+  const takesRef = useRef<PracticeTake[]>(takes);
+  takesRef.current = takes;
+  const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [recorderState, setRecorderState] = useState<RecorderLiveSnapshot>(IDLE_RECORDER_SNAPSHOT);
+  const [replayState, setReplayState] = useState<ReplaySnapshot>(IDLE_REPLAY_SNAPSHOT);
+  const replayStateRef = useRef<ReplaySnapshot>(replayState);
+  replayStateRef.current = replayState;
+  const [midiFileVersion, setMidiFileVersion] = useState(0);
+  const [recordingToast, setRecordingToast] = useState<
+    null | { kind: 'info' | 'saved' | 'warn'; text: string }
+  >(null);
+  const recordingToastTimerRef = useRef<number | null>(null);
+  const recorderCtrlRef = useRef<PracticeRecorderController | null>(null);
+  const replayCtrlRef = useRef<RecordingPlaybackController | null>(null);
+  const suppressAutoOpenDrawerRef = useRef(false);
+  const lastReplayBeatKeyRef = useRef<string | null>(null);
   const [midiChannelLayout, setMidiChannelLayout] = useState<MidiChannelLayout | null>(null);
   const [midiInputNotes, setMidiInputNotes] = useState<number[]>([]);
   const [midiInputSustain, setMidiInputSustain] = useState(false);
@@ -399,6 +515,23 @@ export function App() {
   activeScoreRef.current = activeScore;
 
   const displayedScore = sharedPreview?.score ?? activeScore;
+  const recordingScoreId = displayedScore?.id ?? null;
+  const recordingScoreIdRef = useRef<string | null>(recordingScoreId);
+  recordingScoreIdRef.current = recordingScoreId;
+  const currentScoreHash = useMemo(() => computeScoreHash(validAlphaTex), [validAlphaTex]);
+  const selectedTake = useMemo(
+    () => takes.find((t) => t.id === selectedTakeId) ?? takes[0] ?? null,
+    [takes, selectedTakeId],
+  );
+  const selectedAnalysis = useMemo<TakeAnalysisResult | null>(() => {
+    if (!selectedTake || !syncIndex) return null;
+    try {
+      return analyzeTake(selectedTake, syncIndex);
+    } catch (err) {
+      console.warn('[App] analyzeTake failed:', err);
+      return null;
+    }
+  }, [selectedTake, syncIndex]);
 
   const matchingLocalScore = useMemo(() => {
     if (!sharedPreview) return null;
@@ -608,6 +741,79 @@ export function App() {
   const waitPlanSummary = `${waitPlan.handLabel} · ${waitPlan.accompanimentLabel}`;
   const effectiveIsPlaying = waitModeEnabled ? waitState.active : isPlaying;
 
+  const recordingHandTarget = useMemo<RecordingHandTarget>(
+    () =>
+      resolveRecordingHandTarget(
+        waitHandMode,
+        activeTrackIsTwoHand,
+        activeTrackMix.muteRh,
+        activeTrackMix.muteLh,
+        activeTrackMix.muted,
+      ),
+    [
+      waitHandMode,
+      activeTrackIsTwoHand,
+      activeTrackMix.muteRh,
+      activeTrackMix.muteLh,
+      activeTrackMix.muted,
+    ],
+  );
+  const recordingHandTargetRef = useRef<RecordingHandTarget>(recordingHandTarget);
+  recordingHandTargetRef.current = recordingHandTarget;
+
+  const recordingAccompanimentChannels = useMemo(
+    () =>
+      computeWaitAccompanimentChannels(
+        midiChannelLayout,
+        trackMixes,
+        safeActiveTrackIndex,
+        recordingHandTarget === 'single' ? 'both' : recordingHandTarget,
+      ),
+    [midiChannelLayout, trackMixes, safeActiveTrackIndex, recordingHandTarget],
+  );
+
+  const replayAccompanimentChannels = useMemo(() => {
+    if (selectedTake) {
+      return computeWaitAccompanimentChannels(
+        midiChannelLayout,
+        trackMixes,
+        selectedTake.trackIndex,
+        selectedTake.handTarget === 'single' ? 'both' : selectedTake.handTarget,
+      );
+    }
+    return recordingAccompanimentChannels;
+  }, [selectedTake, midiChannelLayout, trackMixes, recordingAccompanimentChannels]);
+  const replayAccompanimentChannelsRef = useRef<number[]>(replayAccompanimentChannels);
+  replayAccompanimentChannelsRef.current = replayAccompanimentChannels;
+
+  const recordingCountInBeats = useMemo(() => {
+    if (!syncIndex) return 4;
+    const clock = extractClockFromMidiFile(
+      syncIndex,
+      loadedMidiFileRef.current,
+      recorderState.active ? recorderState.loopRange : loopRange,
+      recorderState.active ? recorderState.tempoRate : prefs.tempoRate,
+    );
+    const startTick = clock.rangeStartTick;
+    let num = clock.timeSignatures[0]?.numerator ?? 4;
+    for (let i = 1; i < clock.timeSignatures.length; i += 1) {
+      if (clock.timeSignatures[i].tick <= startTick) {
+        num = clock.timeSignatures[i].numerator;
+      } else {
+        break;
+      }
+    }
+    return Math.max(1, num);
+  }, [
+    syncIndex,
+    midiFileVersion,
+    recorderState.active,
+    recorderState.loopRange,
+    recorderState.tempoRate,
+    loopRange,
+    prefs.tempoRate,
+  ]);
+
   // Clamp activeTrackIndex / scoreViewMode cleanly if edits remove tracks
   useEffect(() => {
     if (tracks.length === 0) return;
@@ -647,6 +853,71 @@ export function App() {
   const isMidiOutActive = Boolean(midiPrefs.midiOutEnabled && selectedMidiOutPort);
   const isMidiOutActiveRef = useRef(isMidiOutActive);
   isMidiOutActiveRef.current = isMidiOutActive;
+  const midiOutAvailable = midiSnapshot.outputs.length > 0;
+  const midiOutDeviceLabel = useMemo(() => {
+    if (!midiOutAvailable) return null;
+    return selectedMidiOutPort?.name ?? midiCtrlRef.current?.getPreferredOutputName() ?? null;
+  }, [midiOutAvailable, selectedMidiOutPort]);
+  const recordingInputDeviceName = useMemo(() => {
+    if (!midiPrefs.midiInEnabled || midiSnapshot.inputs.length === 0) return null;
+    if (midiPrefs.midiInDeviceId) {
+      const exact = midiSnapshot.inputs.find((p) => p.id === midiPrefs.midiInDeviceId);
+      if (exact) return exact.name;
+    }
+    const nonLoopback = midiSnapshot.inputs.find((p) => !isVirtualLoopbackPort(p.name));
+    return nonLoopback?.name ?? midiSnapshot.inputs[0]?.name ?? null;
+  }, [midiPrefs.midiInEnabled, midiPrefs.midiInDeviceId, midiSnapshot.inputs]);
+
+  const showRecordingToast = useCallback(
+    (kind: 'info' | 'saved' | 'warn', text: string, autoClearMs = 3200) => {
+      setRecordingToast({ kind, text });
+      if (recordingToastTimerRef.current) window.clearTimeout(recordingToastTimerRef.current);
+      if (autoClearMs > 0) {
+        recordingToastTimerRef.current = window.setTimeout(() => {
+          setRecordingToast(null);
+          recordingToastTimerRef.current = null;
+        }, autoClearMs);
+      }
+    },
+    [],
+  );
+
+  const stopActiveRecording = useCallback((savePartial: boolean, autoOpenDrawer: boolean) => {
+    if (!recorderCtrlRef.current?.isActive()) return;
+    suppressAutoOpenDrawerRef.current = !autoOpenDrawer;
+    recorderCtrlRef.current.stop(savePartial);
+  }, []);
+
+  const stopActiveReplay = useCallback(() => {
+    lastReplayBeatKeyRef.current = null;
+    if (replayStateRef.current.playing || replayStateRef.current.takeId) {
+      replayCtrlRef.current?.stop();
+    }
+  }, []);
+
+  // Load saved practice takes whenever the active score changes
+  useEffect(() => {
+    if (!recordingScoreId) {
+      setTakes([]);
+      setSelectedTakeId(null);
+      return;
+    }
+    let cancelled = false;
+    void listTakesByScore(recordingScoreId)
+      .then((list) => {
+        if (cancelled) return;
+        setTakes(list);
+        setSelectedTakeId((prev) =>
+          prev && list.some((t) => t.id === prev) ? prev : (list[0]?.id ?? null),
+        );
+      })
+      .catch((err) => {
+        console.warn('[App] listTakesByScore failed:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recordingScoreId]);
 
   const getLivePiano = useCallback((): LivePianoEngine => {
     if (!livePianoRef.current) {
@@ -690,6 +961,9 @@ export function App() {
           livePianoRef.current?.setSustain(pressed);
         }
       },
+      onRawMidiEvent: (ev) => {
+        recorderCtrlRef.current?.handleRawMidiInput({ ...ev, source: 'midi' });
+      },
     });
 
     const unsub = ctrl.subscribe((snap) => {
@@ -724,6 +998,12 @@ export function App() {
       if (document.hidden) {
         ctrl.releaseAllTrackedNotes();
         waitCtrlRef.current?.pause();
+        if (recorderCtrlRef.current?.isActive()) {
+          suppressAutoOpenDrawerRef.current = true;
+          recorderCtrlRef.current.stop(true);
+        }
+        lastReplayBeatKeyRef.current = null;
+        replayCtrlRef.current?.stop();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -879,6 +1159,221 @@ export function App() {
     loopRange,
   ]);
 
+  // Phase 1 Fixed-Tempo MIDI Practice Recorder Controller
+  useEffect(() => {
+    const recorderCtrl = new PracticeRecorderController({
+      onStateChange: (snap) => {
+        setRecorderState(snap);
+      },
+      onStepChange: (step, currentTick) => {
+        const idx = syncIndexRef.current;
+        if (idx) {
+          const hand = recordingHandTargetRef.current;
+          const targetTrack = activeTrackIndexRef.current;
+          const trackBeats = step.beats.filter((b) => b.trackIndex === targetTrack);
+          const pool = trackBeats.length > 0 ? trackBeats : step.beats;
+          const preferred =
+            hand === 'lh'
+              ? (pool.find((b) => b.staffIndex === 1 && !b.isRest) ??
+                pool.find((b) => b.staffIndex === 1) ??
+                pool[0])
+              : (pool.find((b) => b.staffIndex === 0 && !b.isRest) ??
+                pool.find((b) => b.staffIndex === 0) ??
+                pool[0]);
+          if (preferred) {
+            setSelection(buildSelectionFromBeat(idx, preferred, null, 'playback'));
+          }
+        }
+        scoreRef.current?.syncCursorTick(currentTick);
+      },
+      onProgress: (current, end) => {
+        setProgress({ current, end: Math.max(1, end) });
+      },
+      onAccompanimentEvents: (events) => {
+        dispatchWaitAccompaniment(events);
+      },
+      onMetronomeClick: (beatIdx, isCountIn) => {
+        metronomeRef.current?.playClick(beatIdx === 0, isCountIn);
+      },
+      onReleaseAccompaniment: () => {
+        releaseWaitAccompaniment();
+      },
+      onTakeCompleted: (take) => {
+        let analysis: TakeAnalysisResult | null = null;
+        if (syncIndexRef.current) {
+          try {
+            analysis = analyzeTake(take, syncIndexRef.current);
+          } catch (err) {
+            console.warn('[App] analyzeTake on completion failed:', err);
+          }
+        }
+        const enrichedTake: PracticeTake = analysis
+          ? { ...take, quickSummary: analysis.quickSummary }
+          : take;
+        void saveTake(enrichedTake).catch((err) => {
+          console.warn('[App] saveTake failed:', err);
+        });
+        if (enrichedTake.scoreId === recordingScoreIdRef.current) {
+          setTakes((prev) => [enrichedTake, ...prev.filter((t) => t.id !== enrichedTake.id)]);
+          setSelectedTakeId(enrichedTake.id);
+        }
+        if (enrichedTake.loopRange !== null && recorderCtrlRef.current?.isActive()) {
+          const scoreStr = analysis ? ` · 得分 ${Math.round(analysis.overallScore)}` : '';
+          showRecordingToast('saved', `已保存 Take #${enrichedTake.takeNumber}${scoreStr}`, 2800);
+        }
+      },
+      onSessionEnded: (completedCount) => {
+        const suppress = suppressAutoOpenDrawerRef.current;
+        suppressAutoOpenDrawerRef.current = false;
+        if (suppress) return;
+        if (completedCount > 0) {
+          setRecordingDrawerOpen(true);
+        } else {
+          showRecordingToast('warn', '未检测到按键输入，未保存空录音', 3000);
+        }
+      },
+    });
+    recorderCtrlRef.current = recorderCtrl;
+    if (syncIndexRef.current) {
+      recorderCtrl.loadScore(syncIndexRef.current, loadedMidiFileRef.current);
+    }
+    return () => {
+      suppressAutoOpenDrawerRef.current = true;
+      recorderCtrl.dispose();
+      recorderCtrlRef.current = null;
+    };
+  }, [dispatchWaitAccompaniment, releaseWaitAccompaniment, showRecordingToast]);
+
+  // Keep PracticeRecorderController synced with latest SyncIndex + MidiFile
+  useEffect(() => {
+    if (recorderCtrlRef.current?.isActive()) {
+      suppressAutoOpenDrawerRef.current = true;
+    }
+    recorderCtrlRef.current?.loadScore(syncIndex, loadedMidiFileRef.current);
+  }, [syncIndex]);
+
+  // Keep PracticeRecorderController config synced
+  useEffect(() => {
+    recorderCtrlRef.current?.updateConfig({
+      scoreId: recordingScoreId ?? 'default-score',
+      scoreTitle: displayedScore?.title ?? (extractAlphaTexTitle(validAlphaTex) || '未命名曲谱'),
+      scoreHash: currentScoreHash,
+      targetTrackIndex: safeActiveTrackIndex,
+      trackName: activeTrack?.name ?? 'Piano',
+      instrumentFamily: activeTrack?.instrumentFamily ?? 'piano',
+      handTarget: recordingHandTarget,
+      accompanimentChannels: recordingAccompanimentChannels,
+      tempoRate: prefs.tempoRate,
+      countInEnabled,
+      metronomeEnabled,
+      loopRange,
+      inputDeviceName: recordingInputDeviceName,
+    });
+  }, [
+    recordingScoreId,
+    displayedScore?.title,
+    validAlphaTex,
+    currentScoreHash,
+    safeActiveTrackIndex,
+    activeTrack?.name,
+    activeTrack?.instrumentFamily,
+    recordingHandTarget,
+    recordingAccompanimentChannels,
+    prefs.tempoRate,
+    countInEnabled,
+    metronomeEnabled,
+    loopRange,
+    recordingInputDeviceName,
+  ]);
+
+  // Phase 1 1:1 Take Replay Controller
+  useEffect(() => {
+    const resolveReplayOutput = (target: ReplayOutputTarget): 'midi-out' | 'web-synth' => {
+      if (target === 'web-synth') return 'web-synth';
+      if (target === 'midi-out') {
+        return midiCtrlRef.current?.hasConnectedOutput() ? 'midi-out' : 'web-synth';
+      }
+      return midiCtrlRef.current?.hasConnectedOutput() && midiPrefsRef.current.midiOutEnabled
+        ? 'midi-out'
+        : 'web-synth';
+    };
+
+    const replayCtrl = new RecordingPlaybackController({
+      onStateChange: (snap) => {
+        setReplayState(snap);
+      },
+      onReplayNoteOn: (midi, rawVel127, target) => {
+        if (resolveReplayOutput(target) === 'midi-out') {
+          midiCtrlRef.current?.sendReplayNoteOn(midi, rawVel127, true);
+        } else {
+          const engine = getLivePiano();
+          engine.unlock();
+          engine.noteOn(midi, Math.max(0.08, rawVel127 / 127));
+        }
+      },
+      onReplayNoteOff: (midi, target) => {
+        if (resolveReplayOutput(target) === 'midi-out') {
+          midiCtrlRef.current?.sendReplayNoteOff(midi, true);
+        } else {
+          livePianoRef.current?.noteOff(midi);
+        }
+      },
+      onReplayCC: (controller, value, target) => {
+        if (resolveReplayOutput(target) === 'midi-out') {
+          midiCtrlRef.current?.sendReplayCC(controller, value, true);
+        } else if (controller === 64) {
+          livePianoRef.current?.setSustain(value >= 64);
+        }
+      },
+      onAccompanimentEvents: (events) => {
+        dispatchWaitAccompaniment(events);
+      },
+      onReleaseAll: () => {
+        midiCtrlRef.current?.releaseReplayNotes(true);
+        releaseWaitAccompaniment();
+        livePianoRef.current?.releaseAll();
+      },
+      onCursorTick: (tick) => {
+        scoreRef.current?.syncCursorTick(tick);
+        const idx = syncIndexRef.current;
+        if (!idx || idx.timeline.length === 0) return;
+        let lo = 0;
+        let hi = idx.timeline.length - 1;
+        let foundIdx = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (idx.timeline[mid].absoluteTick <= tick) {
+            foundIdx = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        const step = foundIdx >= 0 ? idx.timeline[foundIdx] : null;
+        if (!step) return;
+        const targetTrack = activeTrackIndexRef.current;
+        const trackBeats = step.beats.filter((b) => b.trackIndex === targetTrack);
+        const pool = trackBeats.length > 0 ? trackBeats : step.beats;
+        const preferred = pool.find((b) => b.staffIndex === 0 && !b.isRest) ?? pool[0];
+        if (preferred && preferred.key !== lastReplayBeatKeyRef.current) {
+          lastReplayBeatKeyRef.current = preferred.key;
+          setSelection(buildSelectionFromBeat(idx, preferred, null, 'playback'));
+        }
+      },
+    });
+    replayCtrlRef.current = replayCtrl;
+    replayCtrl.loadScoreMidi(loadedMidiFileRef.current, replayAccompanimentChannelsRef.current);
+    return () => {
+      replayCtrl.dispose();
+      replayCtrlRef.current = null;
+    };
+  }, [dispatchWaitAccompaniment, getLivePiano, releaseWaitAccompaniment]);
+
+  // Keep RecordingPlaybackController synced with loaded score MIDI & accompaniment channels
+  useEffect(() => {
+    replayCtrlRef.current?.loadScoreMidi(loadedMidiFileRef.current, replayAccompanimentChannels);
+  }, [midiFileVersion, replayAccompanimentChannels]);
+
   // Sync MIDI Out & MIDI In configurations to controller
   useEffect(() => {
     midiCtrlRef.current?.setOutputConfig({
@@ -924,6 +1419,9 @@ export function App() {
   const needLivePianoBank =
     (showKeyboard && !isMidiOutActive) ||
     (waitModeEnabled && !isMidiOutActive) ||
+    (recorderState.active && recordingAccompanimentChannels.length > 0 && !isMidiOutActive) ||
+    recordingDrawerOpen ||
+    replayState.playing ||
     (midiPrefs.midiInEnabled && midiPrefs.midiInPlayLocalSound && midiSnapshot.inputs.length > 0);
 
   // Lazily warm live polyphonic piano engine with the active SoundFont ONLY while needed,
@@ -978,6 +1476,9 @@ export function App() {
 
   const handleLiveNoteOn = useCallback(
     (midi: number, velocity = 0.78) => {
+      if (recorderCtrlRef.current?.isActive()) {
+        recorderCtrlRef.current.handleVirtualKeyNoteOn(midi, velocity);
+      }
       waitCtrlRef.current?.handlePlayerNoteOn(midi);
       if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOn(midi, velocity)) {
         return;
@@ -991,6 +1492,9 @@ export function App() {
   );
 
   const handleLiveNoteOff = useCallback((midi: number) => {
+    if (recorderCtrlRef.current?.isActive()) {
+      recorderCtrlRef.current.handleVirtualKeyNoteOff(midi);
+    }
     waitCtrlRef.current?.handlePlayerNoteOff(midi);
     if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveNoteOff(midi)) {
       return;
@@ -1000,6 +1504,14 @@ export function App() {
 
   const handleLiveSustainChange = useCallback(
     (enabled: boolean) => {
+      recorderCtrlRef.current?.handleRawMidiInput({
+        timeStamp: performance.now(),
+        type: 'cc',
+        ch: 0,
+        d1: 64,
+        d2: enabled ? 127 : 0,
+        source: 'virtual',
+      });
       if (isMidiOutActiveRef.current && midiCtrlRef.current?.sendLiveSustain(enabled)) {
         return;
       }
@@ -1274,13 +1786,20 @@ export function App() {
 
   // If background auto-download finished while user was playing, seamlessly switch once playback pauses
   useEffect(() => {
-    if (isPlaying) return;
+    if (isPlaying || recorderState.active || replayState.playing) return;
     if (sfBanner?.kind !== 'ready-while-playing') return;
     const { id, name } = sfBanner;
     void handleSelectSoundFont(id).then(() => {
       showSwitchedToast(name);
     });
-  }, [isPlaying, sfBanner, handleSelectSoundFont, showSwitchedToast]);
+  }, [
+    isPlaying,
+    recorderState.active,
+    replayState.playing,
+    sfBanner,
+    handleSelectSoundFont,
+    showSwitchedToast,
+  ]);
 
   const handleCancelSoundFontDownload = useCallback(() => {
     if (isAutoDownloadRef.current) {
@@ -1393,6 +1912,10 @@ export function App() {
     }
     scoreRef.current?.stop();
     waitCtrlRef.current?.stop(false);
+    stopActiveRecording(true, false);
+    stopActiveReplay();
+    loadedMidiFileRef.current = null;
+    setRecordingDrawerOpen(false);
     setIsPlaying(false);
     setLoopRange(null);
     setScoreViewMode('all');
@@ -1418,7 +1941,7 @@ export function App() {
     } else {
       setSelection(EMPTY_SELECTION);
     }
-  }, []);
+  }, [stopActiveRecording, stopActiveReplay]);
 
   // Switch active local library score (exiting any shared preview)
   const selectScoreById = useCallback(
@@ -1651,6 +2174,7 @@ export function App() {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (volumeToastTimerRef.current) window.clearTimeout(volumeToastTimerRef.current);
       if (shareNoticeTimerRef.current) window.clearTimeout(shareNoticeTimerRef.current);
+      if (recordingToastTimerRef.current) window.clearTimeout(recordingToastTimerRef.current);
       gitBatchAbortRef.current?.abort();
     };
   }, []);
@@ -1841,6 +2365,8 @@ export function App() {
   // Unified Play / Pause handler (routes to Wait Mode sequencer when Wait Mode is enabled)
   const handlePlayPause = useCallback(() => {
     metronomeRef.current?.unlock();
+    stopActiveRecording(true, false);
+    stopActiveReplay();
     if (waitModeEnabledRef.current) {
       if (waitCtrlRef.current?.isActive()) {
         waitCtrlRef.current.pause();
@@ -1857,11 +2383,245 @@ export function App() {
       return;
     }
     scoreRef.current?.playPause();
-  }, [getLivePiano]);
+  }, [getLivePiano, stopActiveRecording, stopActiveReplay]);
+
+  const handleStartRecording = useCallback(() => {
+    const idx = syncIndexRef.current;
+    if (!idx || idx.barCount === 0) return;
+
+    if (isPlayingRef.current) {
+      scoreRef.current?.pause();
+    }
+    if (waitCtrlRef.current?.isActive()) {
+      waitCtrlRef.current.stop(false);
+    }
+    stopActiveReplay();
+    setRecordingDrawerOpen(false);
+    setEditorMode('read');
+
+    metronomeRef.current?.unlock();
+    if (!isMidiOutActiveRef.current) {
+      getLivePiano().unlock();
+    }
+
+    suppressAutoOpenDrawerRef.current = false;
+    recorderCtrlRef.current?.updateConfig({
+      scoreId: recordingScoreIdRef.current ?? 'default-score',
+      scoreTitle:
+        displayedScore?.title ?? (extractAlphaTexTitle(validAlphaTex) || '未命名曲谱'),
+      scoreHash: currentScoreHash,
+      targetTrackIndex: safeActiveTrackIndex,
+      trackName: activeTrack?.name ?? 'Piano',
+      instrumentFamily: activeTrack?.instrumentFamily ?? 'piano',
+      handTarget: recordingHandTarget,
+      accompanimentChannels: recordingAccompanimentChannels,
+      tempoRate: prefs.tempoRate,
+      countInEnabled,
+      metronomeEnabled,
+      loopRange,
+      inputDeviceName: recordingInputDeviceName,
+    });
+    recorderCtrlRef.current?.start();
+  }, [
+    activeTrack?.instrumentFamily,
+    activeTrack?.name,
+    countInEnabled,
+    currentScoreHash,
+    displayedScore?.title,
+    getLivePiano,
+    loopRange,
+    metronomeEnabled,
+    prefs.tempoRate,
+    recordingAccompanimentChannels,
+    recordingHandTarget,
+    recordingInputDeviceName,
+    safeActiveTrackIndex,
+    stopActiveReplay,
+    validAlphaTex,
+  ]);
+
+  const handleToggleRecord = useCallback(() => {
+    if (recorderCtrlRef.current?.isActive()) {
+      stopActiveRecording(true, true);
+      return;
+    }
+    handleStartRecording();
+  }, [handleStartRecording, stopActiveRecording]);
+
+  const handlePlayPauseReplay = useCallback(
+    (take: PracticeTake) => {
+      if (replayStateRef.current.takeId === take.id) {
+        if (replayStateRef.current.playing) {
+          replayCtrlRef.current?.pause();
+          return;
+        }
+        if (isPlayingRef.current) scoreRef.current?.pause();
+        if (waitCtrlRef.current?.isActive()) waitCtrlRef.current.stop(false);
+        stopActiveRecording(true, false);
+        getLivePiano().unlock();
+        replayCtrlRef.current?.resume();
+        return;
+      }
+
+      if (isPlayingRef.current) scoreRef.current?.pause();
+      if (waitCtrlRef.current?.isActive()) waitCtrlRef.current.stop(false);
+      stopActiveRecording(true, false);
+      getLivePiano().unlock();
+      lastReplayBeatKeyRef.current = null;
+      const accChannels = computeWaitAccompanimentChannels(
+        midiChannelLayout,
+        trackMixesRef.current,
+        take.trackIndex,
+        take.handTarget === 'single' ? 'both' : take.handTarget,
+      );
+      replayCtrlRef.current?.loadScoreMidi(loadedMidiFileRef.current, accChannels);
+      replayCtrlRef.current?.play(take);
+    },
+    [getLivePiano, midiChannelLayout, stopActiveRecording],
+  );
+
+  const handleStopReplay = useCallback(() => {
+    stopActiveReplay();
+  }, [stopActiveReplay]);
+
+  const handleSeekReplay = useCallback(
+    (ms: number) => {
+      if (!selectedTake) return;
+      if (replayStateRef.current.takeId !== selectedTake.id) return;
+      lastReplayBeatKeyRef.current = null;
+      replayCtrlRef.current?.seek(ms);
+    },
+    [selectedTake],
+  );
+
+  const handleSelectTake = useCallback(
+    (takeId: string) => {
+      if (replayStateRef.current.playing && replayStateRef.current.takeId !== takeId) {
+        stopActiveReplay();
+      }
+      setSelectedTakeId(takeId);
+    },
+    [stopActiveReplay],
+  );
+
+  const handleToggleTakeFavorite = useCallback((takeId: string) => {
+    const existing = takesRef.current.find((t) => t.id === takeId);
+    if (!existing) return;
+    const nextFav = !existing.favorite;
+    setTakes((prev) => prev.map((t) => (t.id === takeId ? { ...t, favorite: nextFav } : t)));
+    void updateTake(takeId, { favorite: nextFav }).catch((err) => {
+      console.warn('[App] updateTake favorite failed:', err);
+    });
+  }, []);
+
+  const handleUpdateTakeNote = useCallback((takeId: string, note: string) => {
+    setTakes((prev) => prev.map((t) => (t.id === takeId ? { ...t, userNote: note } : t)));
+    void updateTake(takeId, { userNote: note }).catch((err) => {
+      console.warn('[App] updateTake userNote failed:', err);
+    });
+  }, []);
+
+  const handleDeleteTake = useCallback(
+    (takeId: string) => {
+      if (replayStateRef.current.takeId === takeId) {
+        stopActiveReplay();
+      }
+      void deleteTake(takeId).catch((err) => {
+        console.warn('[App] deleteTake failed:', err);
+      });
+      setTakes((prev) => {
+        const remaining = prev.filter((t) => t.id !== takeId);
+        setSelectedTakeId((cur) => (cur === takeId ? (remaining[0]?.id ?? null) : cur));
+        return remaining;
+      });
+    },
+    [stopActiveReplay],
+  );
+
+  const handleCopyAiReport = useCallback(
+    async (take: PracticeTake, analysis: TakeAnalysisResult): Promise<boolean> => {
+      const md = buildAiReviewMarkdown(take, analysis, validAlphaTex, syncIndexRef.current);
+      return copyTextToClipboard(md);
+    },
+    [validAlphaTex],
+  );
+
+  const handleExportTakeMarkdown = useCallback(
+    (take: PracticeTake, analysis: TakeAnalysisResult) => {
+      const md = buildAiReviewMarkdown(take, analysis, validAlphaTex, syncIndexRef.current);
+      const safeTitle = sanitizeFileName(take.scoreTitle || displayedScore?.title || 'resona');
+      triggerFileDownload(
+        md,
+        `${safeTitle}-take${take.takeNumber}-复盘.md`,
+        'text/markdown;charset=utf-8',
+      );
+    },
+    [validAlphaTex, displayedScore?.title],
+  );
+
+  const handleExportTakeMidi = useCallback(
+    (take: PracticeTake, includeReference: boolean) => {
+      const accChannels = computeWaitAccompanimentChannels(
+        midiChannelLayout,
+        trackMixesRef.current,
+        take.trackIndex,
+        take.handTarget === 'single' ? 'both' : take.handTarget,
+      );
+      const bytes = exportTakeToStandardMidi(take, {
+        referenceMidiFile: loadedMidiFileRef.current,
+        includeReferenceTrack: includeReference,
+        accompanimentChannels: accChannels,
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy.buffer], { type: 'audio/midi' });
+      const url = URL.createObjectURL(blob);
+      const safeTitle = sanitizeFileName(take.scoreTitle || displayedScore?.title || 'resona');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeTitle}-take${take.takeNumber}.mid`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+    [midiChannelLayout, displayedScore?.title],
+  );
+
+  const handlePracticeBarRange = useCallback(
+    (range: LoopRange) => {
+      stopActiveReplay();
+      setLoopRange(range);
+      setRecordingDrawerOpen(false);
+      const idx = syncIndexRef.current;
+      if (idx) {
+        const clampedStart = Math.max(0, Math.min(range.startBar, Math.max(0, idx.barCount - 1)));
+        const targetTick = idx.barStartTicks[clampedStart] ?? 0;
+        const step = idx.timeline.find((s) => s.barIndex === clampedStart);
+        if (step) {
+          const trackBeats = step.beats.filter((b) => b.trackIndex === activeTrackIndexRef.current);
+          const pool = trackBeats.length > 0 ? trackBeats : step.beats;
+          const preferred = pool.find((b) => b.staffIndex === 0 && !b.isRest) ?? pool[0];
+          if (preferred) {
+            setSelection(buildSelectionFromBeat(idx, preferred, null, 'step'));
+          }
+        }
+        scoreRef.current?.seekToTick(targetTick);
+      }
+      const rangeLabel =
+        range.startBar === range.endBar
+          ? `M${range.startBar + 1}`
+          : `M${range.startBar + 1}–M${range.endBar + 1}`;
+      showRecordingToast('info', `已将 ${rangeLabel} 设为 A–B 循环，点击录制或播放即可重练`, 4200);
+    },
+    [showRecordingToast, stopActiveReplay],
+  );
 
   const handleToggleWaitMode = useCallback(() => {
     const next = !waitModeEnabledRef.current;
     if (next) {
+      stopActiveRecording(true, false);
+      stopActiveReplay();
       const allTracks = syncIndexRef.current?.tracks ?? [];
       const curTrack = allTracks[activeTrackIndexRef.current];
       if (curTrack?.isPercussion) {
@@ -1882,7 +2642,13 @@ export function App() {
       waitCtrlRef.current?.stop(false);
       updatePrefs({ waitModeEnabled: false });
     }
-  }, [focusSelectionOnTrack, prefs.keyboardVisible, updatePrefs]);
+  }, [
+    focusSelectionOnTrack,
+    prefs.keyboardVisible,
+    stopActiveRecording,
+    stopActiveReplay,
+    updatePrefs,
+  ]);
 
   const handleWaitHandModeChange = useCallback(
     (mode: WaitHandMode) => {
@@ -1928,7 +2694,7 @@ export function App() {
   // 1. Score -> Text & Keyboard sync (single tap on staff)
   const handleSelectFromScore = useCallback(
     (beatKey: string, noteKey: string | null) => {
-      if (!syncIndex) return;
+      if (!syncIndex || recorderCtrlRef.current?.isActive()) return;
       const beat = syncIndex.beatByKey.get(beatKey);
       if (!beat) return;
       if (beat.trackIndex !== activeTrackIndexRef.current) {
@@ -1952,6 +2718,8 @@ export function App() {
   const handleDoubleTapFromScore = useCallback(
     (beatKey: string, tick: number) => {
       metronomeRef.current?.unlock();
+      stopActiveRecording(true, false);
+      stopActiveReplay();
       if (syncIndex) {
         const beat = syncIndex.beatByKey.get(beatKey);
         if (beat) {
@@ -1969,7 +2737,7 @@ export function App() {
       }
       scoreRef.current?.playFromTick(tick);
     },
-    [syncIndex, getLivePiano],
+    [syncIndex, getLivePiano, stopActiveRecording, stopActiveReplay],
   );
 
   // 2. Text -> Score & Keyboard sync (tap token in Read mode, or move cursor in Edit mode)
@@ -2088,6 +2856,10 @@ export function App() {
   const handleStepBeat = useCallback(
     (delta: -1 | 1) => {
       if (!syncIndex || syncIndex.timeline.length === 0) return;
+      stopActiveRecording(true, false);
+      if (replayStateRef.current.playing) {
+        stopActiveReplay();
+      }
       if (waitCtrlRef.current?.isActive()) {
         if (delta === 1 && waitStateRef.current.phase === 'waiting') {
           waitCtrlRef.current.skipCurrentCheckpoint();
@@ -2122,13 +2894,25 @@ export function App() {
       scoreRef.current?.seekToTick(step.absoluteTick);
       auditionSelection(nextSel, false);
     },
-    [syncIndex, isPlaying, selection.primaryBeat, prefs.followHand, auditionSelection],
+    [
+      syncIndex,
+      isPlaying,
+      selection.primaryBeat,
+      prefs.followHand,
+      auditionSelection,
+      stopActiveRecording,
+      stopActiveReplay,
+    ],
   );
 
   // Step Prev / Next Measure (ArrowLeft / ArrowRight in read mode)
   const handleStepBar = useCallback(
     (delta: -1 | 1) => {
       if (!syncIndex || syncIndex.barCount === 0) return;
+      if (recorderCtrlRef.current?.isActive()) return;
+      if (replayStateRef.current.playing) {
+        stopActiveReplay();
+      }
       const curBar = selection.primaryBeat?.barIndex ?? 0;
       const targetBar = Math.max(0, Math.min(syncIndex.barCount - 1, curBar + delta));
       const step = syncIndex.timeline.find((s) => s.barIndex === targetBar);
@@ -2155,7 +2939,14 @@ export function App() {
         auditionSelection(nextSel, false);
       }
     },
-    [syncIndex, isPlaying, selection.primaryBeat, prefs.followHand, auditionSelection],
+    [
+      syncIndex,
+      isPlaying,
+      selection.primaryBeat,
+      prefs.followHand,
+      auditionSelection,
+      stopActiveReplay,
+    ],
   );
 
   const adjustVolume = useCallback(
@@ -2171,7 +2962,7 @@ export function App() {
   );
 
   // Read-mode keyboard shortcuts:
-  // Space = Play/Pause, ArrowLeft/Right = Prev/Next bar, ArrowUp/Down = Volume (while playing)
+  // Space = Stop Recording or Play/Pause, ArrowLeft/Right = Prev/Next bar, ArrowUp/Down = Volume (while active)
   useEffect(() => {
     if (
       editorMode !== 'read' ||
@@ -2179,6 +2970,7 @@ export function App() {
       notesOpen ||
       soundFontOpen ||
       midiOpen ||
+      recordingDrawerOpen ||
       Boolean(shareTarget)
     ) {
       return;
@@ -2201,7 +2993,11 @@ export function App() {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) {
-          handlePlayPause();
+          if (recorderCtrlRef.current?.isActive()) {
+            stopActiveRecording(true, true);
+          } else {
+            handlePlayPause();
+          }
         }
         return;
       }
@@ -2220,7 +3016,10 @@ export function App() {
         return;
       }
 
-      if (effectiveIsPlaying && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (
+        (effectiveIsPlaying || recorderState.active || replayState.playing) &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+      ) {
         e.preventDefault();
         e.stopPropagation();
         adjustVolume(e.key === 'ArrowUp' ? 0.1 : -0.1);
@@ -2235,8 +3034,12 @@ export function App() {
     notesOpen,
     soundFontOpen,
     midiOpen,
+    recordingDrawerOpen,
     shareTarget,
     effectiveIsPlaying,
+    recorderState.active,
+    replayState.playing,
+    stopActiveRecording,
     handlePlayPause,
     handleStepBar,
     adjustVolume,
@@ -2336,6 +3139,9 @@ export function App() {
   const handleDeleteScore = async (id: string) => {
     if (scores.length <= 1) return;
     await deleteScore(id);
+    await deleteTakesByScore(id).catch((err) => {
+      console.warn('[App] deleteTakesByScore failed:', err);
+    });
     const remaining = scores.filter((s) => s.id !== id);
     setScores(remaining);
     if (prefs.activeScoreId === id && remaining[0]) {
@@ -2518,6 +3324,7 @@ export function App() {
         const canDelete = removeCachedScores && !s.remoteLocalModified && remainingCount > 1;
         if (canDelete) {
           await deleteScore(s.id);
+          await deleteTakesByScore(s.id).catch(() => undefined);
           remainingCount -= 1;
         } else {
           // Detach from deleted remote source so local edits (or kept copies) stay safe in Local tab
@@ -2925,6 +3732,7 @@ export function App() {
         const canDelete = removeCachedScores && !s.localDirDirty && remainingCount > 1;
         if (canDelete) {
           await deleteScore(s.id);
+          await deleteTakesByScore(s.id).catch(() => undefined);
           remainingCount -= 1;
         } else {
           const detached: ScoreRecord = {
@@ -3354,6 +4162,41 @@ export function App() {
     return attempts > 0 ? Math.round((waitState.hitsCount / attempts) * 100) : null;
   }, [waitState.hitsCount, waitState.mistakesCount]);
 
+  const keyboardExternalMidis = useMemo(() => {
+    if (!replayState.playing || replayState.activeMidis.length === 0) {
+      return midiInputNotes;
+    }
+    if (midiInputNotes.length === 0) {
+      return replayState.activeMidis;
+    }
+    return Array.from(new Set([...midiInputNotes, ...replayState.activeMidis])).sort(
+      (a, b) => a - b,
+    );
+  }, [midiInputNotes, replayState.playing, replayState.activeMidis]);
+
+  const drawerReplayState = useMemo<ReplaySnapshot>(() => {
+    if (replayState.outputTarget !== 'auto') return replayState;
+    const resolvedAuto: ReplayOutputTarget =
+      midiOutAvailable && midiPrefs.midiOutEnabled ? 'midi-out' : 'web-synth';
+    return { ...replayState, outputTarget: resolvedAuto };
+  }, [replayState, midiOutAvailable, midiPrefs.midiOutEnabled]);
+
+  const recordingTargetBadge = useMemo(
+    () =>
+      formatRecordingTargetBadge(
+        recorderState.active ? recorderState.handTarget : recordingHandTarget,
+        recordingAccompanimentChannels.length > 0,
+        isMultiTrack,
+      ),
+    [
+      recorderState.active,
+      recorderState.handTarget,
+      recordingHandTarget,
+      recordingAccompanimentChannels.length,
+      isMultiTrack,
+    ],
+  );
+
   // In edit mode, automatically collapse keyboard, force editor open, and compact score preview to ~36%
   const effectiveScoreFraction = editorMode === 'edit' ? 0.36 : prefs.splitRatio;
   const showEditor = prefs.editorVisible || editorMode === 'edit';
@@ -3401,6 +4244,8 @@ export function App() {
         onToggleEditorMode={() => {
           if (editorMode === 'read') {
             waitCtrlRef.current?.stop(false);
+            stopActiveRecording(true, false);
+            stopActiveReplay();
             if (!prefs.editorVisible) updatePrefs({ editorVisible: true });
             setEditorMode('edit');
           } else {
@@ -3482,6 +4327,37 @@ export function App() {
                   clearShareHashInUrl();
                 }}
                 aria-label="关闭提示"
+              >
+                <X size={13} />
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {recordingToast && (
+        <div
+          className={`sf-auto-banner ${
+            recordingToast.kind === 'saved'
+              ? 'is-switched'
+              : recordingToast.kind === 'warn'
+                ? 'is-rec-warn'
+                : 'is-ready-while-playing'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="sf-auto-banner-inner">
+            <span className="sf-auto-banner-text">
+              {recordingToast.kind === 'saved' ? <Check size={13} /> : <Sparkles size={13} />}
+              <span>{recordingToast.text}</span>
+            </span>
+            <span className="sf-auto-banner-actions">
+              <button
+                type="button"
+                className="sf-banner-btn"
+                onClick={() => setRecordingToast(null)}
+                aria-label="关闭录制提示"
               >
                 <X size={13} />
               </button>
@@ -3723,7 +4599,13 @@ export function App() {
             waitLhStatus={waitLhStatus}
             waitWaiting={waitModeEnabled && waitState.active && waitState.phase === 'waiting'}
             waitHasWrong={waitModeEnabled && waitState.active && waitState.wrongMidis.length > 0}
-            externalCountInBeat={waitState.active ? waitState.countInBeat : null}
+            externalCountInBeat={
+              recorderState.active && recorderState.phase === 'count-in'
+                ? recorderState.countInBeat
+                : waitState.active
+                  ? waitState.countInBeat
+                  : null
+            }
             loopRange={loopRange}
             isEditMode={editorMode === 'edit'}
             hasSyntaxError={hasSyntaxError}
@@ -3743,7 +4625,16 @@ export function App() {
             onChannelLayoutChange={setMidiChannelLayout}
             onMidiFileLoaded={(midiFile) => {
               loadedMidiFileRef.current = midiFile;
+              setMidiFileVersion((v) => v + 1);
               waitCtrlRef.current?.loadScore(syncIndexRef.current, midiFile);
+              if (recorderCtrlRef.current?.isActive()) {
+                suppressAutoOpenDrawerRef.current = true;
+              }
+              recorderCtrlRef.current?.loadScore(syncIndexRef.current, midiFile);
+              replayCtrlRef.current?.loadScoreMidi(
+                midiFile,
+                replayAccompanimentChannelsRef.current,
+              );
             }}
             onMidiEventsPlayed={(events) => {
               midiCtrlRef.current?.handlePlaybackMidiEvents(events);
@@ -3803,7 +4694,47 @@ export function App() {
         )}
       </main>
 
-      {waitModeEnabled && editorMode === 'read' && (
+      {recorderState.active && editorMode === 'read' && (
+        <div
+          className={`rec-live-bar is-${recorderState.phase}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="rec-live-main">
+            <span className="rec-live-tag">
+              <span className="rec-live-dot" aria-hidden="true" />
+              <span>
+                {recorderState.phase === 'count-in'
+                  ? `预备拍 ${recorderState.countInBeat ?? 1}/${recordingCountInBeats}`
+                  : `录制中 · Take #${recorderState.currentTakeNumber}`}
+              </span>
+            </span>
+            <span className="rec-live-chip">{formatRecordingScope(recorderState.loopRange)}</span>
+            <span className="rec-live-chip">{recordingTargetBadge}</span>
+            <span className="rec-live-chip">{Math.round(recorderState.tempoRate * 100)}%</span>
+            <span className="rec-live-stat">
+              {formatRecordingElapsedMs(recorderState.elapsedMs)} · 已录{' '}
+              {recorderState.capturedNoteCount} 音
+              {recorderState.completedTakesInSession > 0
+                ? ` · 已存 ${recorderState.completedTakesInSession} 遍`
+                : ''}
+            </span>
+          </div>
+          <div className="rec-live-actions">
+            <button
+              type="button"
+              className="rec-live-stop-btn"
+              onClick={() => stopActiveRecording(true, true)}
+              title="停止内录并查看复盘"
+            >
+              <Square size={11} fill="currentColor" />
+              <span>停止并复盘</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!recorderState.active && waitModeEnabled && editorMode === 'read' && (
         <div
           className={`wait-live-bar is-${waitState.phase} ${
             waitState.wrongMidis.length > 0 ? 'has-wrong' : ''
@@ -3914,6 +4845,8 @@ export function App() {
                 className="wait-act-btn is-primary"
                 onClick={() => {
                   metronomeRef.current?.unlock();
+                  stopActiveRecording(true, false);
+                  stopActiveReplay();
                   if (isPlayingRef.current) scoreRef.current?.pause();
                   if (!isMidiOutActiveRef.current) getLivePiano().unlock();
                   const fromTick =
@@ -3953,15 +4886,22 @@ export function App() {
         <PianoKeyboard
           rhBeats={rhHandBeats}
           lhBeats={lhHandBeats}
-          externalMidis={midiInputNotes}
-          externalSustain={midiInputSustain}
+          externalMidis={keyboardExternalMidis}
+          externalSustain={midiInputSustain || (replayState.playing && replayState.sustainPressed)}
           waitFeedback={waitKeyboardFeedback}
           primaryStaffIndex={primaryStaffIndex}
           followHand={prefs.followHand}
           scoreMidiRange={scoreMidiRange}
           keySignature={currentKeySig}
           autoCenter={prefs.keyboardAutoCenter}
-          computerKeysEnabled={!libraryOpen && !notesOpen && !soundFontOpen && !midiOpen && !shareTarget}
+          computerKeysEnabled={
+            !libraryOpen &&
+            !notesOpen &&
+            !soundFontOpen &&
+            !midiOpen &&
+            !recordingDrawerOpen &&
+            !shareTarget
+          }
           activeTrackLabel={isMultiTrack ? (activeTrack?.shortName || activeTrack?.name || null) : null}
           onCycleActiveTrack={handleCycleActiveTrack}
           onToggleAutoCenter={() =>
@@ -4014,6 +4954,11 @@ export function App() {
           onLoopRangeChange={setLoopRange}
           onToggleEditor={() => updatePrefs({ editorVisible: !prefs.editorVisible })}
           onToggleKeyboard={() => updatePrefs({ keyboardVisible: !prefs.keyboardVisible })}
+          isRecording={recorderState.active}
+          recordingPhase={recorderState.phase}
+          recordingTakeCount={takes.length}
+          onToggleRecord={handleToggleRecord}
+          onOpenRecordings={() => setRecordingDrawerOpen(true)}
         />
       )}
 
@@ -4125,6 +5070,37 @@ export function App() {
         onImportLocalFile={(file) => void handleImportLocalSoundFont(file)}
         onDeleteCached={(id) => void handleDeleteCachedSoundFont(id)}
         onAudition={() => scoreRef.current?.auditionPiano()}
+      />
+
+      <RecordingDrawer
+        open={recordingDrawerOpen}
+        scoreTitle={displayedScore?.title ?? (extractAlphaTexTitle(validAlphaTex) || 'Resona')}
+        scoreHash={currentScoreHash}
+        takes={takes}
+        selectedTakeId={selectedTake?.id ?? null}
+        selectedAnalysis={selectedAnalysis}
+        replayState={drawerReplayState}
+        midiOutAvailable={midiOutAvailable}
+        midiOutDeviceLabel={midiOutDeviceLabel}
+        isRecording={recorderState.active}
+        onClose={() => setRecordingDrawerOpen(false)}
+        onSelectTake={handleSelectTake}
+        onStartNewRecording={handleStartRecording}
+        onPlayPauseReplay={handlePlayPauseReplay}
+        onStopReplay={handleStopReplay}
+        onSeekReplay={handleSeekReplay}
+        onReplaySpeedChange={(rate) => replayCtrlRef.current?.setSpeedRate(rate)}
+        onReplayOutputChange={(target) => replayCtrlRef.current?.setOutputTarget(target)}
+        onReplayAccompanimentToggle={() =>
+          replayCtrlRef.current?.setWithAccompaniment(!replayStateRef.current.withAccompaniment)
+        }
+        onToggleFavorite={handleToggleTakeFavorite}
+        onUpdateNote={handleUpdateTakeNote}
+        onDeleteTake={handleDeleteTake}
+        onPracticeBarRange={handlePracticeBarRange}
+        onCopyAiReport={handleCopyAiReport}
+        onExportMarkdown={handleExportTakeMarkdown}
+        onExportMidi={handleExportTakeMidi}
       />
     </div>
   );

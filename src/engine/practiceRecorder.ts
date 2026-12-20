@@ -336,6 +336,7 @@ export function extractClockFromMidiFile(
     endBar,
     tempoChanges: normalizeTempoSegments(rawTempos),
     timeSignatures: normalizeTimeSigSegments(rawTimeSigs),
+    barStartTicks: [...syncIndex.barStartTicks],
   };
 }
 
@@ -1118,6 +1119,7 @@ export class PracticeRecorderController {
           ...this.takeClock,
           tempoChanges: this.takeClock.tempoChanges.map((s) => ({ ...s })),
           timeSignatures: this.takeClock.timeSignatures.map((s) => ({ ...s })),
+          barStartTicks: this.takeClock.barStartTicks ? [...this.takeClock.barStartTicks] : undefined,
         }
       : {
           division: DEFAULT_DIVISION,
@@ -1131,6 +1133,7 @@ export class PracticeRecorderController {
         };
 
     return {
+      schemaVersion: 1,
       id: generateTakeId(),
       scoreId: this.config.scoreId,
       scoreTitle: this.config.scoreTitle,

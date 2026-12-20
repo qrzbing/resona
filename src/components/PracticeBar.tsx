@@ -602,7 +602,10 @@ export function PracticeBar({
             className={`rec-btn ${isRecording ? 'is-recording' : ''} ${
               recordingPhase === 'count-in' ? 'is-count-in' : ''
             }`}
-            onClick={() => onToggleRecord?.()}
+            onClick={() => {
+              setPopover('none');
+              onToggleRecord?.();
+            }}
             disabled={!isReady && !isRecording}
             aria-pressed={isRecording}
             aria-label={isRecording ? '停止内录' : '内录练习'}
@@ -692,7 +695,10 @@ export function PracticeBar({
           <button
             type="button"
             className={`ctrl-btn rec-history-btn ${recordingTakeCount > 0 ? 'has-takes' : ''}`}
-            onClick={() => onOpenRecordings?.()}
+            onClick={() => {
+              setPopover('none');
+              onOpenRecordings?.();
+            }}
             title={
               recordingTakeCount > 0
                 ? `查看内录复盘记录（共 ${recordingTakeCount} 遍）`

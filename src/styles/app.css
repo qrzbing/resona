@@ -5322,3 +5322,142 @@ button {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ==================== Live Recording HUD Bar & Toast ==================== */
+.sf-auto-banner.is-rec-warn {
+  background: var(--lh-bg);
+  color: var(--lh-solid);
+  border-bottom-color: color-mix(in srgb, var(--lh-solid) 28%, transparent);
+}
+
+.rec-live-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--danger-bg) 78%, var(--bg-surface));
+  border-top: 1px solid color-mix(in srgb, var(--danger) 46%, var(--border-subtle));
+  font-size: 12px;
+  min-height: 36px;
+}
+
+.rec-live-bar.is-count-in {
+  background: color-mix(in srgb, var(--lh-bg) 76%, var(--bg-surface));
+  border-top-color: color-mix(in srgb, var(--lh-solid) 48%, var(--border-subtle));
+}
+
+.rec-live-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rec-live-main::-webkit-scrollbar {
+  display: none;
+}
+
+.rec-live-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-live-bar.is-count-in .rec-live-tag {
+  background: var(--lh-solid);
+}
+
+.rec-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #ffffff;
+  animation: rec-live-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes rec-live-blink {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.rec-live-chip {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-live-stat {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-live-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rec-live-stop-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--danger);
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.rec-live-stop-btn:hover {
+  filter: brightness(0.95);
+}
+
+@media (max-width: 520px) {
+  .rec-live-bar {
+    padding: 4px 7px;
+    gap: 5px;
+  }
+
+  .rec-live-stop-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+}
