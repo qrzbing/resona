@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { PracticeTake } from '../recordingTypes';
 import type {
   BackupPayload,
   GitSourceConfig,
@@ -29,10 +30,15 @@ interface PianoBoardDB extends DBSchema {
     key: string;
     value: ArrayBuffer;
   };
+  recordings: {
+    key: string;
+    value: PracticeTake;
+    indexes: { 'by-score': string; 'by-created': number };
+  };
 }
 
 const DB_NAME = 'piano-board-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const PREFS_KEY = 'user-prefs';
 const GIT_SOURCES_KEY = 'git-sources-v1';
 const LOCAL_DIR_SOURCES_KEY = 'local-dir-sources-v1';
@@ -44,6 +50,7 @@ const LS_PREFS_KEY = 'piano-board-fallback-prefs-v1';
 const LS_GIT_SOURCES_KEY = 'piano-board-fallback-git-sources-v1';
 const LS_LOCAL_DIR_SOURCES_KEY = 'piano-board-fallback-local-dir-sources-v1';
 const LS_SEEDED_IDS_KEY = 'piano-board-seeded-preset-ids-v2';
+const LS_RECORDINGS_KEY = 'piano-board-fallback-recordings-v1';
 
 export const DEFAULT_MIDI_PREFS: MidiPrefs = {
   midiOutEnabled: false,
@@ -87,6 +94,7 @@ let memoryLocalDirSources: LocalDirSourceConfig[] = [];
 const memoryLocalDirHandles = new Map<string, unknown>();
 const memorySoundFontMeta = new Map<string, SoundFontMeta>();
 const memorySoundFontBlobs = new Map<string, ArrayBuffer>();
+let memoryRecordings: PracticeTake[] = [];
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -179,6 +187,11 @@ async function getDb(): Promise<IDBPDatabase<PianoBoardDB> | null> {
           }
           if (!db.objectStoreNames.contains('soundfontBlobs')) {
             db.createObjectStore('soundfontBlobs');
+          }
+          if (!db.objectStoreNames.contains('recordings')) {
+            const recStore = db.createObjectStore('recordings', { keyPath: 'id' });
+            recStore.createIndex('by-score', 'scoreId');
+            recStore.createIndex('by-created', 'createdAt');
           }
         },
       }),
@@ -661,5 +674,117 @@ export async function deleteSoundFont(id: string): Promise<void> {
   const tx = db.transaction(['soundfontMeta', 'soundfontBlobs'], 'readwrite');
   await tx.objectStore('soundfontMeta').delete(id);
   await tx.objectStore('soundfontBlobs').delete(id);
+  await tx.done;
+}
+
+function sortTakes(list: PracticeTake[]): PracticeTake[] {
+  return [...list].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+function readFallbackRecordings(): PracticeTake[] {
+  try {
+    const raw = window.localStorage.getItem(LS_RECORDINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PracticeTake[];
+      if (Array.isArray(parsed)) {
+        memoryRecordings = parsed;
+      }
+    }
+  } catch {
+    // ignore localStorage failure
+  }
+  return sortTakes(memoryRecordings);
+}
+
+function writeFallbackRecordings(list: PracticeTake[]): void {
+  memoryRecordings = [...list];
+  try {
+    window.localStorage.setItem(LS_RECORDINGS_KEY, JSON.stringify(memoryRecordings));
+  } catch {
+    // ignore
+  }
+}
+
+export function generateTakeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `take-${crypto.randomUUID()}`;
+  }
+  return `take-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function listTakesByScore(scoreId: string): Promise<PracticeTake[]> {
+  const db = await getDb();
+  if (!db) {
+    return sortTakes(readFallbackRecordings().filter((t) => t.scoreId === scoreId));
+  }
+  const list = await db.getAllFromIndex('recordings', 'by-score', scoreId);
+  return sortTakes(list);
+}
+
+export async function listAllTakes(): Promise<PracticeTake[]> {
+  const db = await getDb();
+  if (!db) {
+    return readFallbackRecordings();
+  }
+  const list = await db.getAll('recordings');
+  return sortTakes(list);
+}
+
+export async function saveTake(take: PracticeTake): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    const cur = readFallbackRecordings();
+    const exists = cur.some((t) => t.id === take.id);
+    writeFallbackRecordings(exists ? cur.map((t) => (t.id === take.id ? take : t)) : [take, ...cur]);
+    return;
+  }
+  await db.put('recordings', take);
+}
+
+export async function updateTake(
+  id: string,
+  patch: Partial<Pick<PracticeTake, 'favorite' | 'userNote' | 'quickSummary'>>,
+): Promise<PracticeTake | null> {
+  const db = await getDb();
+  if (!db) {
+    const cur = readFallbackRecordings();
+    const existing = cur.find((t) => t.id === id);
+    if (!existing) return null;
+    const updated: PracticeTake = { ...existing, ...patch };
+    writeFallbackRecordings(cur.map((t) => (t.id === id ? updated : t)));
+    return updated;
+  }
+  const tx = db.transaction('recordings', 'readwrite');
+  const existing = await tx.store.get(id);
+  if (!existing) {
+    await tx.done;
+    return null;
+  }
+  const updated: PracticeTake = { ...existing, ...patch };
+  await tx.store.put(updated);
+  await tx.done;
+  return updated;
+}
+
+export async function deleteTake(id: string): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackRecordings(readFallbackRecordings().filter((t) => t.id !== id));
+    return;
+  }
+  await db.delete('recordings', id);
+}
+
+export async function deleteTakesByScore(scoreId: string): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    writeFallbackRecordings(readFallbackRecordings().filter((t) => t.scoreId !== scoreId));
+    return;
+  }
+  const tx = db.transaction('recordings', 'readwrite');
+  const keys = await tx.store.index('by-score').getAllKeys(scoreId);
+  for (const key of keys) {
+    await tx.store.delete(key);
+  }
   await tx.done;
 }

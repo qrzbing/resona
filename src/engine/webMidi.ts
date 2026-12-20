@@ -1,4 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
+import type { MidiRecordEventType } from '../recordingTypes';
 import type { MidiSustainMode } from '../types';
 import { ALPHATAB_METRONOME_CHANNEL, PERCUSSION_CHANNEL } from './handAudio';
 
@@ -34,10 +35,20 @@ export interface MidiInputConfig {
   deviceId: string | null; // null = listen to all connected inputs
 }
 
+export interface RawMidiInputEvent {
+  timeStamp: number; // DOMHighResTimeStamp (event.timeStamp aligned to performance.now())
+  type: MidiRecordEventType;
+  ch: number; // 0..15
+  d1: number;
+  d2: number;
+  portName: string;
+}
+
 export interface MidiInputCallbacks {
   onNoteOn: (midi: number, velocity: number, portName: string) => void;
   onNoteOff: (midi: number, portName: string) => void;
   onSustainChange: (pressed: boolean, value: number, portName: string) => void;
+  onRawMidiEvent?: (event: RawMidiInputEvent) => void;
 }
 
 const ROLAND_SUPERNATURAL_RE =
@@ -45,6 +56,8 @@ const ROLAND_SUPERNATURAL_RE =
 
 const VIRTUAL_LOOPBACK_RE =
   /midi\s*through|through\s*port|microsoft\s+gs\s+wavetable|virtual\s+raw\s*midi|loopback/i;
+
+const REPLAY_SOURCE_CHANNEL = 96;
 
 export function isWebMidiSupported(): boolean {
   return (
@@ -134,6 +147,7 @@ export class WebMidiController {
   private activeSourceNotes = new Map<string, { outChannelIdx: number; pitch: number; srcChannel: number }>();
   private outPitchRefCount = new Map<string, number>();
   private sentSustainChannels = new Set<number>();
+  private replaySustainChannels = new Set<number>();
   private auditionTimers = new Set<number>();
   private attachedInputIds = new Set<string>();
 
@@ -237,6 +251,9 @@ export class WebMidiController {
       prev.deviceId !== next.deviceId || prev.channel !== next.channel || (prev.enabled && !next.enabled);
 
     if (channelOrDeviceChanged) {
+      if (prev.deviceId !== next.deviceId || prev.channel !== next.channel) {
+        this.releaseReplayNotes(true);
+      }
       this.releaseAllTrackedNotes();
     } else if (prev.enabled && next.enabled) {
       // Mid-playback track/hand mute toggled: immediately release sustaining notes of newly muted channels
@@ -281,6 +298,16 @@ export class WebMidiController {
 
   isOutputActive(): boolean {
     return this.getActiveOutputPort() !== null;
+  }
+
+  hasConnectedOutput(): boolean {
+    return this.getActiveOutputPort(true) !== null;
+  }
+
+  getPreferredOutputName(): string | null {
+    const port = this.getActiveOutputPort(true);
+    if (!port) return null;
+    return (port.name || '').trim() || 'MIDI 设备';
   }
 
   private getOutChannelIndex(): number {
@@ -431,6 +458,82 @@ export class WebMidiController {
     return true;
   }
 
+  /**
+   * 1:1 Take Replay MIDI Out helpers: forward raw recorded dynamics (1..127, no velocityScale
+   * attenuation) and full CC fidelity (including half-damper CC64) using dedicated srcChannel=96
+   * so targeted stop never interferes with keys physically held on the digital piano.
+   */
+  sendReplayNoteOn(pitch: number, rawVelocity127: number, forceConnectedPort = false): boolean {
+    const port = this.getActiveOutputPort(forceConnectedPort);
+    if (!port) return false;
+    const outChannelIdx = this.getOutChannelIndex();
+    const vel = Math.max(1, clampMidiByte(rawVelocity127));
+    this.sendTrackedNoteOn(port, REPLAY_SOURCE_CHANNEL, outChannelIdx, pitch, vel);
+    return true;
+  }
+
+  sendReplayNoteOff(pitch: number, forceConnectedPort = false): boolean {
+    const port = this.getActiveOutputPort(forceConnectedPort);
+    if (!port) return false;
+    this.sendTrackedNoteOff(port, REPLAY_SOURCE_CHANNEL, pitch);
+    return true;
+  }
+
+  sendReplayCC(controller: number, value: number, forceConnectedPort = false): boolean {
+    const port = this.getActiveOutputPort(forceConnectedPort);
+    if (!port) return false;
+    const outChannelIdx = this.getOutChannelIndex();
+    const ctrl = clampMidiByte(controller);
+    const val = clampMidiByte(value);
+    this.sendRaw(port, [0xb0 | outChannelIdx, ctrl, val]);
+    if (ctrl === 64) {
+      if (val > 0) {
+        this.sentSustainChannels.add(outChannelIdx);
+        this.replaySustainChannels.add(outChannelIdx);
+      } else {
+        this.sentSustainChannels.delete(outChannelIdx);
+        this.replaySustainChannels.delete(outChannelIdx);
+      }
+    }
+    return true;
+  }
+
+  releaseReplayNotes(forceConnectedPort = false): void {
+    const port = this.getActiveOutputPort(forceConnectedPort);
+    const toRelease: Array<{ outChannelIdx: number; pitch: number }> = [];
+    for (const entry of this.activeSourceNotes.values()) {
+      if (entry.srcChannel === REPLAY_SOURCE_CHANNEL) {
+        toRelease.push({ outChannelIdx: entry.outChannelIdx, pitch: entry.pitch });
+      }
+    }
+    if (port) {
+      for (const item of toRelease) {
+        this.sendTrackedNoteOff(port, REPLAY_SOURCE_CHANNEL, item.pitch);
+      }
+    } else {
+      for (const item of toRelease) {
+        this.activeSourceNotes.delete(`${REPLAY_SOURCE_CHANNEL}:${item.pitch}`);
+        const refKey = `${item.outChannelIdx}:${item.pitch}`;
+        const nextCount = (this.outPitchRefCount.get(refKey) ?? 1) - 1;
+        if (nextCount <= 0) {
+          this.outPitchRefCount.delete(refKey);
+        } else {
+          this.outPitchRefCount.set(refKey, nextCount);
+        }
+      }
+    }
+
+    if (this.replaySustainChannels.size > 0) {
+      for (const ch of this.replaySustainChannels) {
+        if (port) {
+          this.sendRaw(port, [0xb0 | ch, 64, 0]);
+        }
+        this.sentSustainChannels.delete(ch);
+      }
+      this.replaySustainChannels.clear();
+    }
+  }
+
   /** Audition a chord immediately on the connected digital piano (staff tap / step) */
   auditionPitches(midis: number[], durationMs = 520, velocity = 88): boolean {
     const port = this.getActiveOutputPort();
@@ -522,6 +625,7 @@ export class WebMidiController {
       }
     }
     this.sentSustainChannels.clear();
+    this.replaySustainChannels.clear();
   }
 
   /**
@@ -581,6 +685,11 @@ export class WebMidiController {
         const status = data[0];
         if (status >= 0xf0) return; // ignore Active Sensing (0xFE), Clock (0xF8), SysEx
 
+        const now = performance.now();
+        const rawTs = typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : now;
+        const ts = Math.abs(rawTs - now) <= 5000 ? rawTs : now;
+
+        const ch = status & 0x0f;
         const cmd = status & 0xf0;
         const d1 = data[1] ?? 0;
         const d2 = data[2] ?? 0;
@@ -588,13 +697,74 @@ export class WebMidiController {
         if (cmd === 0x90) {
           if (d2 > 0) {
             this.inputCallbacks.onNoteOn(d1, d2 / 127, portName);
+            this.inputCallbacks.onRawMidiEvent?.({
+              timeStamp: ts,
+              type: 'noteOn',
+              ch,
+              d1,
+              d2,
+              portName,
+            });
           } else {
             this.inputCallbacks.onNoteOff(d1, portName);
+            this.inputCallbacks.onRawMidiEvent?.({
+              timeStamp: ts,
+              type: 'noteOff',
+              ch,
+              d1,
+              d2: 0,
+              portName,
+            });
           }
         } else if (cmd === 0x80) {
           this.inputCallbacks.onNoteOff(d1, portName);
-        } else if (cmd === 0xb0 && d1 === 64) {
-          this.inputCallbacks.onSustainChange(d2 >= 64, d2, portName);
+          this.inputCallbacks.onRawMidiEvent?.({
+            timeStamp: ts,
+            type: 'noteOff',
+            ch,
+            d1,
+            d2,
+            portName,
+          });
+        } else if (cmd === 0xb0) {
+          if (d1 === 64) {
+            this.inputCallbacks.onSustainChange(d2 >= 64, d2, portName);
+          }
+          this.inputCallbacks.onRawMidiEvent?.({
+            timeStamp: ts,
+            type: 'cc',
+            ch,
+            d1,
+            d2,
+            portName,
+          });
+        } else if (cmd === 0xe0) {
+          this.inputCallbacks.onRawMidiEvent?.({
+            timeStamp: ts,
+            type: 'pitchBend',
+            ch,
+            d1,
+            d2,
+            portName,
+          });
+        } else if (cmd === 0xd0) {
+          this.inputCallbacks.onRawMidiEvent?.({
+            timeStamp: ts,
+            type: 'aftertouch',
+            ch,
+            d1,
+            d2: 0,
+            portName,
+          });
+        } else if (cmd === 0xa0) {
+          this.inputCallbacks.onRawMidiEvent?.({
+            timeStamp: ts,
+            type: 'polyAftertouch',
+            ch,
+            d1,
+            d2,
+            portName,
+          });
         }
       };
       this.attachedInputIds.add(inp.id);
@@ -602,6 +772,7 @@ export class WebMidiController {
   }
 
   dispose(): void {
+    this.releaseReplayNotes(true);
     this.releaseAllTrackedNotes();
     if (this.access) {
       for (const inp of this.access.inputs.values()) {
