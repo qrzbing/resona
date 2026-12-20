@@ -327,3 +327,125 @@ export function computeScoreHash(alphaTex: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, '0');
 }
+
+/* ============================================================================
+ * Phase 2A: Score Heatmap, Cross-Take Stubborn Mistake Aggregation & Practice Loop
+ * ============================================================================ */
+
+export type HeatmapMode = 'off' | 'single' | 'stubborn';
+
+export type StubbornNoteStatus = 'stubborn' | 'conquered' | 'improving' | 'regression';
+
+export interface StubbornNoteInsight {
+  noteKey: string;
+  barIndex: number; // 0-based
+  beatInBar: number; // 1-based float
+  hand: 'rh' | 'lh';
+  staffIndex: number; // 0 = RH, 1 = LH
+  expectedMidi: number;
+  expectedNoteName: string;
+  /** Number of comparable takes where this expected note was evaluated */
+  attempts: number;
+  /** Number of takes where this note was wrong-pitch, missed, or severe timing outlier */
+  failCount: number;
+  /** failCount / attempts (0..1) */
+  failRate: number;
+  /** Whether the latest take in the group still failed this note */
+  recentFailed: boolean;
+  dominantKind: 'missed' | 'wrong-pitch' | 'timing';
+  /** Most frequently played wrong note name (e.g. "F4"), null if mostly missed/timing */
+  mostCommonWrongNote: string | null;
+  mostCommonWrongCount: number;
+  avgTimingErrorMs: number | null;
+  status: StubbornNoteStatus;
+  /** Concise Chinese insight, e.g. "M12 拍3 右手 F♯4：5遍错4遍（常弹成 F4）" */
+  summaryText: string;
+}
+
+export interface StubbornBarAggregate {
+  barIndex: number; // 0-based
+  attempts: number;
+  avgSeverity: number; // 0..100
+  stubbornCount: number;
+  conqueredCount: number;
+  avgPitchAccuracy: number; // 0..1
+  avgMeanRelativeTimingMs: number | null;
+  issueTags: string[];
+}
+
+export interface TakeDiffSummary {
+  baseTakeId: string;
+  targetTakeId: string;
+  baseTakeNumber: number;
+  targetTakeNumber: number;
+  scoreDelta: number;
+  errorCountDelta: number; // negative means fewer errors (improvement)
+  jitterDeltaMs: number; // negative means steadier rhythm (improvement)
+  fixedNotes: AnalyzedNoteMatch[];
+  persistentNotes: AnalyzedNoteMatch[];
+  regressedNotes: AnalyzedNoteMatch[];
+}
+
+export interface StubbornProgressSummary {
+  groupKey: string;
+  /** Chronological (oldest -> newest) comparable take IDs included in aggregation */
+  takeIds: string[];
+  takeCount: number;
+  /** Ordered by severity / failRate descending */
+  stubbornNotes: StubbornNoteInsight[];
+  /** Notes previously missed/wrong that were nailed in recent attempts */
+  conqueredNotes: StubbornNoteInsight[];
+  improvingNotes: StubbornNoteInsight[];
+  barAggregates: StubbornBarAggregate[];
+  /** Recommended 2-4 bar contiguous weakest window for one-click A-B loop */
+  suggestedLoop: LoopRange | null;
+  /** Diff between earliest (or previous) comparable take and latest take */
+  latestDiff: TakeDiffSummary | null;
+}
+
+export interface BarHeatmapRect {
+  barIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  isFirstOfLine: boolean;
+  severity: number; // 0..100
+  /** Compact Chinese badge label for problem bars (e.g. "2错", "漏1", "-48ms", "顽固2") */
+  badgeText: string | null;
+  badgeTone: 'err' | 'warn' | 'ok';
+  /** Single-take diagnosis (when mode === 'single') */
+  diagnosis?: MeasureDiagnosis;
+  /** Cross-take stubborn bar aggregate (when mode === 'stubborn') */
+  stubbornBar?: StubbornBarAggregate;
+  rhRect?: { x: number; y: number; w: number; h: number; errorCount: number };
+  lhRect?: { x: number; y: number; w: number; h: number; errorCount: number };
+}
+
+export interface NoteHeatmapMarker {
+  id: string;
+  noteKey: string;
+  barIndex: number;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  kind: 'wrong-pitch' | 'missed' | 'rush' | 'drag' | 'stubborn';
+  timingMs: number | null;
+  expectedName: string;
+  actualName: string | null;
+  tooltip: string;
+  match?: AnalyzedNoteMatch;
+  stubborn?: StubbornNoteInsight;
+}
+
+export interface ScoreHeatmapGeometry {
+  mode: Exclude<HeatmapMode, 'off'>;
+  surfaceWidth: number;
+  surfaceHeight: number;
+  bars: BarHeatmapRect[];
+  notes: NoteHeatmapMarker[];
+  staleScoreWarning: boolean;
+  trackHiddenWarning: boolean;
+}
+
