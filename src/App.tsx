@@ -48,6 +48,7 @@ import {
   type ReplaySnapshot,
   type StubbornProgressSummary,
   type TakeAnalysisResult,
+  type TakeDiffSummary,
 } from './recordingTypes';
 import {
   DEFAULT_MIDI_PREFS,
@@ -157,7 +158,9 @@ import {
 } from './engine/practiceRecorder';
 import {
   aggregateStubbornIssues,
+  computeTakeDiff,
   getCachedTakeAnalysis,
+  groupComparableTakes,
   suggestWeakestLoopWindow,
 } from './engine/takeProgress';
 import { buildAiReviewMarkdown, exportTakeToStandardMidi } from './engine/takeExporter';
@@ -435,6 +438,7 @@ export function App() {
   const takesRef = useRef<PracticeTake[]>(takes);
   takesRef.current = takes;
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [compareBaseTakeId, setCompareBaseTakeId] = useState<string | null>(null);
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>('single');
   const [recorderState, setRecorderState] = useState<RecorderLiveSnapshot>(IDLE_RECORDER_SNAPSHOT);
   const [replayState, setReplayState] = useState<ReplaySnapshot>(IDLE_REPLAY_SNAPSHOT);
@@ -550,6 +554,42 @@ export function App() {
       return null;
     }
   }, [selectedTake, syncIndex]);
+  const comparableTakes = useMemo<PracticeTake[]>(() => {
+    if (!selectedTake) return [];
+    return groupComparableTakes(takes, selectedTake);
+  }, [takes, selectedTake]);
+  const effectiveCompareBaseTakeId = useMemo<string | null>(() => {
+    if (!selectedTake || comparableTakes.length < 2) return null;
+    if (
+      compareBaseTakeId &&
+      compareBaseTakeId !== selectedTake.id &&
+      comparableTakes.some((t) => t.id === compareBaseTakeId)
+    ) {
+      return compareBaseTakeId;
+    }
+    return comparableTakes[0].id !== selectedTake.id
+      ? comparableTakes[0].id
+      : comparableTakes[comparableTakes.length - 1].id;
+  }, [comparableTakes, selectedTake, compareBaseTakeId]);
+  useEffect(() => {
+    if (compareBaseTakeId !== effectiveCompareBaseTakeId) {
+      setCompareBaseTakeId(effectiveCompareBaseTakeId);
+    }
+  }, [compareBaseTakeId, effectiveCompareBaseTakeId]);
+  const activeDiff = useMemo<TakeDiffSummary | null>(() => {
+    if (!selectedTake || !selectedAnalysis || !syncIndex || !effectiveCompareBaseTakeId) {
+      return null;
+    }
+    const baseTake = comparableTakes.find((t) => t.id === effectiveCompareBaseTakeId);
+    if (!baseTake || baseTake.id === selectedTake.id) return null;
+    try {
+      const baseAnalysis = getCachedTakeAnalysis(baseTake, syncIndex);
+      return computeTakeDiff(baseTake, baseAnalysis, selectedTake, selectedAnalysis);
+    } catch (err) {
+      console.warn('[App] computeTakeDiff failed:', err);
+      return null;
+    }
+  }, [comparableTakes, effectiveCompareBaseTakeId, selectedTake, selectedAnalysis, syncIndex]);
   const stubbornSummary = useMemo<StubbornProgressSummary | null>(() => {
     if (!selectedTake || !syncIndex) return null;
     try {
@@ -5565,6 +5605,10 @@ export function App() {
         heatmapMode={effectiveHeatmapMode}
         stubbornSummary={stubbornSummary}
         suggestedLoop={suggestedLoop}
+        comparableTakes={comparableTakes}
+        compareBaseTakeId={effectiveCompareBaseTakeId}
+        activeDiff={activeDiff}
+        onCompareBaseChange={setCompareBaseTakeId}
         onHeatmapModeChange={setHeatmapMode}
         onAuditionBarOriginal={handleAuditionBarOriginal}
         onAuditionBarRecorded={handleAuditionBarRecorded}

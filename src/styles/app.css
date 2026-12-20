@@ -6561,3 +6561,635 @@ button {
     padding: 5px 6px;
   }
 }
+
+/* ============================================================================
+ * Phase 2B: Multi-Take Progress Sparkline (.rec-progress-*)
+ *           & Per-Measure Timing Deviation Chart (.rec-timing-*)
+ * ============================================================================ */
+
+.rec-progress-card {
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.rec-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.rec-progress-scope {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.rec-progress-trends {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.rec-progress-trend.is-better {
+  color: var(--hm-ok);
+}
+
+.rec-progress-trend.is-worse {
+  color: var(--hm-err);
+}
+
+.rec-progress-trend.is-flat {
+  color: var(--text-secondary);
+}
+
+.rec-progress-sep {
+  color: var(--text-muted);
+}
+
+.rec-progress-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rec-progress-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.rec-progress-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.rec-progress-pill:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.rec-progress-pill.is-active {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--rh-solid);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.rec-progress-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rec-progress-hint.is-target {
+  color: var(--hm-ok);
+  font-weight: 600;
+}
+
+.rec-progress-chart-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rec-progress-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  user-select: none;
+}
+
+.rec-progress-gridline {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.rec-progress-gridline.is-axis {
+  stroke: var(--border-strong);
+  stroke-dasharray: none;
+}
+
+.rec-progress-tick {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.rec-progress-target-label {
+  fill: var(--hm-ok);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+}
+
+.rec-progress-tempo-divider {
+  stroke: var(--hm-warn);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 3;
+  stroke-opacity: 0.72;
+}
+
+.rec-progress-tempo-pill-bg {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 0.9;
+}
+
+.rec-progress-tempo-pill.is-step .rec-progress-tempo-pill-bg {
+  fill: var(--hm-warn-bg);
+  stroke: var(--hm-warn);
+}
+
+.rec-progress-tempo-pill-text {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.rec-progress-tempo-pill.is-step .rec-progress-tempo-pill-text {
+  fill: var(--hm-warn);
+}
+
+.rec-progress-point {
+  cursor: pointer;
+  outline: none;
+}
+
+.rec-progress-point:focus-visible circle:nth-of-type(2) {
+  stroke-width: 2.5;
+}
+
+.rec-progress-val {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.rec-progress-val.is-selected {
+  fill: var(--text-primary);
+  font-weight: 800;
+}
+
+.rec-progress-xlabel {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.rec-progress-xlabel.is-selected {
+  fill: var(--accent);
+  font-weight: 800;
+}
+
+.rec-progress-compare {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+  min-width: 0;
+}
+
+.rec-progress-compare-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.rec-progress-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.rec-progress-select:hover {
+  border-color: var(--accent);
+}
+
+.rec-progress-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ==================== Per-Measure Timing Deviation Chart (.rec-timing-*) ==================== */
+.rec-timing-card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-editor);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.rec-timing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rec-timing-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-timing-scroll-hint {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rec-timing-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.rec-timing-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.rec-timing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+
+.rec-timing-dot.is-ok {
+  background: var(--hm-ok);
+}
+
+.rec-timing-dot.is-drag {
+  background: var(--hm-drag);
+}
+
+.rec-timing-dot.is-rush {
+  background: var(--hm-rush);
+}
+
+.rec-timing-dot.is-err {
+  width: 5.5px;
+  height: 5.5px;
+  background: var(--hm-err);
+}
+
+.rec-timing-whisker-ico {
+  position: relative;
+  display: inline-block;
+  width: 6px;
+  height: 9px;
+  flex-shrink: 0;
+}
+
+.rec-timing-whisker-ico::before {
+  content: '';
+  position: absolute;
+  left: 2.5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--text-secondary);
+}
+
+.rec-timing-whisker-ico::after {
+  content: '';
+  position: absolute;
+  left: 0.5px;
+  right: 0.5px;
+  top: 0;
+  bottom: 0;
+  border-top: 1.2px solid var(--text-secondary);
+  border-bottom: 1.2px solid var(--text-secondary);
+}
+
+.rec-timing-scroll {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 4px 2px 2px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.rec-timing-scroll.is-scrollable {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rec-timing-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.rec-timing-svg.is-fixed-width {
+  width: auto;
+  height: 138px;
+}
+
+.rec-timing-gridline {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.rec-timing-zero-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+}
+
+.rec-timing-tick {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.rec-timing-tick.is-zero {
+  fill: var(--text-secondary);
+  font-weight: 700;
+}
+
+.rec-timing-col {
+  cursor: pointer;
+  outline: none;
+}
+
+.rec-timing-col-hit {
+  fill: transparent;
+  transition: fill 120ms ease;
+}
+
+.rec-timing-col:hover .rec-timing-col-hit {
+  fill: color-mix(in srgb, var(--bg-hover) 68%, transparent);
+}
+
+.rec-timing-col.is-selected .rec-timing-col-hit {
+  fill: color-mix(in srgb, var(--rh-bg) 75%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+  stroke-width: 1;
+}
+
+.rec-timing-col:focus-visible .rec-timing-col-hit {
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+
+.rec-timing-empty-dash {
+  stroke: var(--text-muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-opacity: 0.45;
+}
+
+.rec-timing-xlabel {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.rec-timing-xlabel.is-selected {
+  fill: var(--accent);
+  font-weight: 800;
+}
+
+.rec-timing-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-subtle));
+  min-width: 0;
+}
+
+.rec-timing-detail-info {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  flex: 1 1 170px;
+}
+
+.rec-timing-detail-bar {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.rec-timing-detail-val.is-ok {
+  color: var(--hm-ok);
+}
+
+.rec-timing-detail-val.is-drag {
+  color: var(--hm-drag);
+}
+
+.rec-timing-detail-val.is-rush {
+  color: var(--hm-rush);
+}
+
+.rec-timing-detail-err {
+  color: var(--hm-err);
+  font-weight: 700;
+}
+
+.rec-timing-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rec-timing-act-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rec-timing-act-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.rec-timing-act-btn.is-orig {
+  border-color: color-mix(in srgb, var(--hm-ok) 42%, var(--border-subtle));
+  color: var(--hm-ok);
+  background: var(--bg-surface);
+}
+
+.rec-timing-act-btn.is-orig:hover {
+  background: var(--hm-ok-bg);
+}
+
+.rec-timing-act-btn.is-rec {
+  border-color: color-mix(in srgb, var(--lh-solid) 44%, var(--border-subtle));
+  color: var(--lh-solid);
+  background: var(--bg-surface);
+}
+
+.rec-timing-act-btn.is-rec:hover {
+  background: var(--lh-bg);
+}
+
+.rec-timing-act-btn.is-loop {
+  border-color: var(--rh-border);
+  background: var(--rh-bg);
+  color: var(--rh-solid);
+}
+
+.rec-timing-act-btn.is-loop:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.rec-timing-tip {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+@media (max-width: 440px) {
+  .rec-progress-card {
+    padding: 8px;
+  }
+
+  .rec-progress-pill {
+    padding: 0 6px;
+    font-size: 10px;
+  }
+
+  .rec-progress-compare {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .rec-progress-select {
+    width: 100%;
+    font-size: 10.5px;
+  }
+
+  .rec-timing-card {
+    padding: 8px;
+  }
+
+  .rec-timing-title {
+    font-size: 11.5px;
+  }
+
+  .rec-timing-legend {
+    gap: 3px 8px;
+    font-size: 9.5px;
+  }
+
+  .rec-timing-detail-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .rec-timing-act-btn {
+    padding: 0 6px;
+    font-size: 10px;
+  }
+}

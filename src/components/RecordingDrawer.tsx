@@ -34,7 +34,10 @@ import type {
   StubbornNoteInsight,
   StubbornProgressSummary,
   TakeAnalysisResult,
+  TakeDiffSummary,
 } from '../recordingTypes';
+import { MeasureTimingChart } from './MeasureTimingChart';
+import { TakeProgressCard } from './TakeProgressCard';
 
 export interface RecordingDrawerProps {
   open: boolean;
@@ -66,6 +69,10 @@ export interface RecordingDrawerProps {
   heatmapMode?: HeatmapMode;
   stubbornSummary?: StubbornProgressSummary | null;
   suggestedLoop?: LoopRange | null;
+  comparableTakes?: PracticeTake[];
+  compareBaseTakeId?: string | null;
+  activeDiff?: TakeDiffSummary | null;
+  onCompareBaseChange?: (baseTakeId: string) => void;
   onHeatmapModeChange?: (mode: HeatmapMode) => void;
   onAuditionBarOriginal?: (barIndex: number) => void;
   onAuditionBarRecorded?: (barIndex: number) => void;
@@ -230,6 +237,10 @@ export function RecordingDrawer({
   heatmapMode = 'off',
   stubbornSummary = null,
   suggestedLoop = null,
+  comparableTakes = [],
+  compareBaseTakeId = null,
+  activeDiff = null,
+  onCompareBaseChange,
   onHeatmapModeChange,
   onAuditionBarOriginal,
   onAuditionBarRecorded,
@@ -285,13 +296,33 @@ export function RecordingDrawer({
   const stubbornCount = stubbornSummary?.stubbornNotes.length ?? 0;
   const effectiveSuggestedLoop = suggestedLoop ?? stubbornSummary?.suggestedLoop ?? null;
   const smartLoopLabel = effectiveSuggestedLoop ? formatScope(effectiveSuggestedLoop) : null;
+  const effectiveDiff = activeDiff ?? stubbornSummary?.latestDiff ?? null;
+  const hasProgressChart = comparableTakes.length >= 2;
+  const crossTakeCount = Math.max(comparableTakes.length, stubbornSummary?.takeCount ?? 0);
   const hasStubbornSection = Boolean(
-    stubbornReady &&
-      stubbornSummary &&
-      (stubbornSummary.latestDiff ||
-        stubbornSummary.conqueredNotes.length > 0 ||
-        stubbornSummary.stubbornNotes.length > 0),
+    hasProgressChart ||
+      (stubbornReady &&
+        stubbornSummary &&
+        (effectiveDiff ||
+          stubbornSummary.conqueredNotes.length > 0 ||
+          stubbornSummary.stubbornNotes.length > 0)),
   );
+  const diffBaseIdx = effectiveDiff
+    ? comparableTakes.findIndex((t) => t.id === effectiveDiff.baseTakeId)
+    : -1;
+  const diffTargetIdx = effectiveDiff
+    ? comparableTakes.findIndex((t) => t.id === effectiveDiff.targetTakeId)
+    : -1;
+  const diffBaseNum = effectiveDiff
+    ? diffBaseIdx >= 0
+      ? diffBaseIdx + 1
+      : effectiveDiff.baseTakeNumber
+    : 1;
+  const diffTargetNum = effectiveDiff
+    ? diffTargetIdx >= 0
+      ? diffTargetIdx + 1
+      : effectiveDiff.targetTakeNumber
+    : 1;
 
   const handleCopyAiClick = async () => {
     if (!selectedTake || !selectedAnalysis) return;
@@ -563,62 +594,72 @@ export function RecordingDrawer({
                 )}
               </section>
 
-              {/* 4.6. Phase 2A: Cross-Take Progress Diff & Stubborn Mistakes Card */}
-              {hasStubbornSection && stubbornSummary && (
+              {/* 4.6. Phase 2A/2B: Cross-Take Progress Trend, A/B Diff & Stubborn Mistakes Card */}
+              {hasStubbornSection && (
                 <section className="sf-section">
                   <div className="sf-section-head">
                     <h3 className="sf-section-title">跨遍进步与顽固错音</h3>
-                    <span className="sf-section-hint">近 {stubbornSummary.takeCount} 遍同范围对比</span>
+                    <span className="sf-section-hint">近 {crossTakeCount} 遍同范围对比</span>
                   </div>
 
                   <div className="rec-stubborn-card">
+                    {/* Phase 2B: Multi-Take Progress Trend Sparkline & Custom Compare Base */}
+                    {hasProgressChart && (
+                      <TakeProgressCard
+                        comparableTakes={comparableTakes}
+                        selectedTakeId={selectedTake.id}
+                        compareBaseTakeId={compareBaseTakeId}
+                        onSelectTake={onSelectTake}
+                        onCompareBaseChange={onCompareBaseChange}
+                      />
+                    )}
+
                     {/* A/B Progress Summary Banner */}
-                    {stubbornSummary.latestDiff && (
-                      <div className="rec-diff-strip">
+                    {effectiveDiff && (
+                      <div className="rec-diff-strip" data-testid="take-diff-strip">
                         <div className="rec-diff-head">
                           <span className="rec-diff-pair">
-                            Take #{stubbornSummary.latestDiff.baseTakeNumber} → Take #
-                            {stubbornSummary.latestDiff.targetTakeNumber}
+                            Take #{diffBaseNum} → Take #{diffTargetNum}
                           </span>
                           <span
                             className={`rec-diff-score ${getDeltaTone(
-                              stubbornSummary.latestDiff.scoreDelta,
+                              effectiveDiff.scoreDelta,
                               false,
                             )}`}
                           >
-                            综合 {formatSignedInt(stubbornSummary.latestDiff.scoreDelta)}分
+                            综合 {formatSignedInt(effectiveDiff.scoreDelta)}分
                           </span>
                         </div>
                         <div className="rec-diff-metrics">
                           <span
                             className={`rec-diff-metric ${getDeltaTone(
-                              stubbornSummary.latestDiff.errorCountDelta,
+                              effectiveDiff.errorCountDelta,
                               true,
                             )}`}
                           >
-                            错漏音 {formatSignedInt(stubbornSummary.latestDiff.errorCountDelta)}
-                            {formatDeltaArrow(stubbornSummary.latestDiff.errorCountDelta)}
+                            错漏音 {formatSignedInt(effectiveDiff.errorCountDelta)}
+                            {formatDeltaArrow(effectiveDiff.errorCountDelta)}
                           </span>
                           <span
                             className={`rec-diff-metric ${getDeltaTone(
-                              stubbornSummary.latestDiff.jitterDeltaMs,
+                              effectiveDiff.jitterDeltaMs,
                               true,
                             )}`}
                           >
-                            节奏抖动 {formatSignedInt(stubbornSummary.latestDiff.jitterDeltaMs)}ms
-                            {formatDeltaArrow(stubbornSummary.latestDiff.jitterDeltaMs)}
+                            节奏抖动 {formatSignedInt(effectiveDiff.jitterDeltaMs)}ms
+                            {formatDeltaArrow(effectiveDiff.jitterDeltaMs)}
                           </span>
                         </div>
                         <div className="rec-diff-pills">
                           <span className="rec-diff-pill is-fixed">
-                            已改对 {stubbornSummary.latestDiff.fixedNotes.length} 处
+                            已改对 {effectiveDiff.fixedNotes.length} 处
                           </span>
                           <span className="rec-diff-pill is-persistent">
-                            仍顽固 {stubbornSummary.latestDiff.persistentNotes.length} 处
+                            仍顽固 {effectiveDiff.persistentNotes.length} 处
                           </span>
-                          {stubbornSummary.latestDiff.regressedNotes.length > 0 && (
+                          {effectiveDiff.regressedNotes.length > 0 && (
                             <span className="rec-diff-pill is-regressed">
-                              新失误 {stubbornSummary.latestDiff.regressedNotes.length} 处
+                              新失误 {effectiveDiff.regressedNotes.length} 处
                             </span>
                           )}
                         </div>
@@ -626,7 +667,7 @@ export function RecordingDrawer({
                     )}
 
                     {/* Conquered Celebration Strip */}
-                    {stubbornSummary.conqueredNotes.length > 0 && (
+                    {stubbornSummary && stubbornSummary.conqueredNotes.length > 0 && (
                       <div className="rec-conquered-bar">
                         <span className="rec-conquered-title">
                           🎉 已攻克 {stubbornSummary.conqueredNotes.length} 处顽固错音：
@@ -659,7 +700,7 @@ export function RecordingDrawer({
                     )}
 
                     {/* Stubborn Mistakes Top 5 List */}
-                    {stubbornSummary.stubbornNotes.length > 0 && (
+                    {stubbornSummary && stubbornSummary.stubbornNotes.length > 0 && (
                       <div className="rec-stubborn-block">
                         <div className="rec-stubborn-head">
                           <span className="rec-stubborn-title">
@@ -1016,6 +1057,23 @@ export function RecordingDrawer({
                       </div>
                     </div>
                   </section>
+
+                  {/* 7.5. Phase 2B: Per-Measure Timing Deviation Bar Chart */}
+                  {(selectedAnalysis.measures.length >= 2 ||
+                    selectedAnalysis.measures.some((m) => m.meanRelativeTimingMs !== null)) && (
+                    <section className="sf-section">
+                      <MeasureTimingChart
+                        measures={selectedAnalysis.measures}
+                        latencyBiasMs={selectedAnalysis.latencyBiasMs}
+                        onAuditionBarOriginal={onAuditionBarOriginal}
+                        onAuditionBarRecorded={onAuditionBarRecorded}
+                        onLoopBar={(barIndex) =>
+                          onPracticeBarRange({ startBar: barIndex, endBar: barIndex })
+                        }
+                        onJumpToBar={onJumpToBar}
+                      />
+                    </section>
+                  )}
 
                   {/* 8. Top 3 薄弱小节卡片 */}
                   <section className="sf-section">
