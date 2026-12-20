@@ -1372,6 +1372,7 @@ export class RecordingPlaybackController {
   private minStartMs = 0;
   private currentMs = 0;
   private durationMs = 0;
+  private stopAtMs: number | null = null;
   private wallClockAnchorMs = 0;
   private playheadAnchorMs = 0;
   private nextTakeEventIdx = 0;
@@ -1408,6 +1409,7 @@ export class RecordingPlaybackController {
       outputTarget: ReplayOutputTarget;
       withAccompaniment: boolean;
       startMs: number;
+      endMs: number;
     }>,
   ): boolean {
     const sorted = sortRecordEventsChronologically(take.events);
@@ -1419,6 +1421,7 @@ export class RecordingPlaybackController {
 
     // Cleanly stop any prior playback
     this.stopLoop();
+    this.stopAtMs = null;
     if (this.playing || this.activeKeys.size > 0 || this.sustainPressed) {
       this.activeKeys.clear();
       this.sustainPressed = false;
@@ -1435,15 +1438,32 @@ export class RecordingPlaybackController {
       this.withAccompaniment = options.withAccompaniment;
     }
 
-    this.currentTake = take;
-    this.sortedEvents = sorted;
-    this.durationMs = Math.max(1, durationMs);
-    this.minStartMs = sorted.length > 0 ? Math.max(-500, Math.min(0, sorted[0].t)) : 0;
-
+    const totalDurationMs = Math.max(1, durationMs);
+    const minStartMs = sorted.length > 0 ? Math.max(-500, Math.min(0, sorted[0].t)) : 0;
     const requestedStart =
       typeof options?.startMs === 'number' && Number.isFinite(options.startMs) && options.startMs > 0
-        ? Math.min(this.durationMs, options.startMs)
-        : this.minStartMs;
+        ? Math.min(totalDurationMs, options.startMs)
+        : minStartMs;
+
+    const hasEndSlice = typeof options?.endMs === 'number' && Number.isFinite(options.endMs);
+    if (hasEndSlice && requestedStart >= totalDurationMs) {
+      this.playing = false;
+      this.currentTake = null;
+      this.sortedEvents = [];
+      this.minStartMs = 0;
+      this.currentMs = 0;
+      this.durationMs = 0;
+      this.emitState();
+      return false;
+    }
+
+    this.currentTake = take;
+    this.sortedEvents = sorted;
+    this.durationMs = totalDurationMs;
+    this.minStartMs = minStartMs;
+    this.stopAtMs = hasEndSlice
+      ? Math.min(totalDurationMs, Math.max(requestedStart + 50, options!.endMs!))
+      : null;
 
     this.currentMs = requestedStart;
     this.alignTakeEventPointer(requestedStart);
@@ -1463,6 +1483,15 @@ export class RecordingPlaybackController {
 
     this.callbacks.onCursorTick?.(startTick);
 
+    // Restore active CC64 sustain state when starting mid-take (e.g. single-bar slice audition)
+    if (requestedStart > 0) {
+      const lastCc64 = this.findLastCc64Before(requestedStart);
+      if (lastCc64 !== null && lastCc64 > 0) {
+        this.callbacks.onReplayCC(64, lastCc64, this.outputTarget);
+        this.sustainPressed = lastCc64 >= 64;
+      }
+    }
+
     // Immediately dispatch events right at the starting timestamp (e.g. t = minStartMs or seeded CC64)
     this.dispatchTakeEventsUpTo(this.currentMs);
     if (this.currentMs >= 0 && this.withAccompaniment) {
@@ -1477,8 +1506,10 @@ export class RecordingPlaybackController {
   pause(): void {
     if (!this.playing) return;
     const now = performance.now();
+    const effectiveEndMs =
+      this.stopAtMs !== null ? Math.min(this.durationMs, this.stopAtMs) : this.durationMs;
     this.currentMs = Math.min(
-      this.durationMs,
+      effectiveEndMs,
       this.playheadAnchorMs + (now - this.wallClockAnchorMs) * this.speedRate,
     );
     this.stopLoop();
@@ -1520,6 +1551,7 @@ export class RecordingPlaybackController {
     this.minStartMs = 0;
     this.currentMs = 0;
     this.durationMs = 0;
+    this.stopAtMs = null;
     this.nextTakeEventIdx = 0;
     this.nextAccEventIdx = 0;
     this.activeKeys.clear();
@@ -1535,6 +1567,7 @@ export class RecordingPlaybackController {
   seek(ms: number): void {
     if (!this.currentTake || !Number.isFinite(ms)) return;
 
+    this.stopAtMs = null;
     this.activeKeys.clear();
     this.sustainPressed = false;
     this.callbacks.onReleaseAll();
@@ -1711,13 +1744,17 @@ export class RecordingPlaybackController {
       return;
     }
 
+    const isSlice = this.stopAtMs !== null;
+    const effectiveEndMs =
+      this.stopAtMs !== null ? Math.min(this.durationMs, this.stopAtMs) : this.durationMs;
     const nextMs = this.playheadAnchorMs + (now - this.wallClockAnchorMs) * this.speedRate;
-    const reachedEnd = nextMs >= this.durationMs;
-    this.currentMs = reachedEnd ? this.durationMs : nextMs;
+    const reachedEnd = nextMs >= effectiveEndMs;
+    this.currentMs = reachedEnd ? effectiveEndMs : nextMs;
 
-    const visualChanged = this.dispatchTakeEventsUpTo(this.currentMs);
+    const visualChanged =
+      reachedEnd && isSlice ? false : this.dispatchTakeEventsUpTo(this.currentMs);
 
-    if (this.currentMs >= 0) {
+    if (this.currentMs >= 0 && !(reachedEnd && isSlice)) {
       const rawTick = relativeMsToTick(this.currentMs, this.currentTake.clock);
       const clampedTick = Math.max(
         this.currentTake.clock.rangeStartTick,
@@ -1735,8 +1772,19 @@ export class RecordingPlaybackController {
     if (reachedEnd) {
       this.stopLoop();
       this.playing = false;
+      this.stopAtMs = null;
       this.activeKeys.clear();
       this.sustainPressed = false;
+      if (isSlice) {
+        this.currentTake = null;
+        this.sortedEvents = [];
+        this.minStartMs = 0;
+        this.currentMs = 0;
+        this.durationMs = 0;
+        this.nextTakeEventIdx = 0;
+        this.nextAccEventIdx = 0;
+        this.lastCursorTick = -1;
+      }
       this.callbacks.onReleaseAll();
       this.emitState();
       return;

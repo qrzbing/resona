@@ -1171,12 +1171,12 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
   let popoverIssues: string[] = [];
 
   if (inspectedBar && activeHeatmapGeom) {
-    const POPOVER_W = 240;
+    const POPOVER_W = 248;
     const POPOVER_H = 196;
     const rawLeft = inspectedBar.x + inspectedBar.w / 2 - POPOVER_W / 2;
     const clampedLeft = Math.max(
       8,
-      Math.min(rawLeft, Math.max(8, activeHeatmapGeom.surfaceWidth - 248)),
+      Math.min(rawLeft, Math.max(8, activeHeatmapGeom.surfaceWidth - 256)),
     );
     const spaceBelow = activeHeatmapGeom.surfaceHeight - (inspectedBar.y + inspectedBar.h);
     const preferBelow = inspectedBar.y < POPOVER_H + 16 || spaceBelow >= POPOVER_H;
@@ -1395,7 +1395,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
           </button>
           <button
             type="button"
-            className={`hm-mode-btn ${heatmapMode === 'stubborn' ? 'is-active' : ''}`}
+            className={`hm-mode-btn is-stubborn ${heatmapMode === 'stubborn' ? 'is-active' : ''}`}
             aria-pressed={heatmapMode === 'stubborn'}
             disabled={!canShowStubborn}
             title={
@@ -1562,12 +1562,11 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
                       />
                       {note.kind === 'missed' && (
                         <line
-                          className="hm-note-ring is-missed"
+                          className="hm-missed-slash"
                           x1={note.cx - slashDx}
                           y1={note.cy + slashDy}
                           x2={note.cx + slashDx}
                           y2={note.cy - slashDy}
-                          style={{ fill: 'none', strokeDasharray: 'none' }}
                         />
                       )}
                       {note.kind === 'rush' && (
@@ -1651,11 +1650,15 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
               {badgeBars.map((bar) => {
                 const badgeCls = getBarBadgeToneClass(bar, activeHeatmapGeom.mode);
                 const isSelected = inspectedBarIndex === bar.barIndex;
+                const estBadgeW = Math.min(
+                  84,
+                  Math.max(44, (bar.badgeText?.length ?? 2) * 10 + 16),
+                );
                 const badgeLeft = Math.max(
                   2,
                   Math.min(
-                    Math.max(bar.x + 2, bar.x + bar.w - 48),
-                    Math.max(2, activeHeatmapGeom.surfaceWidth - 56),
+                    Math.max(bar.x + 2, bar.x + bar.w - estBadgeW),
+                    Math.max(2, activeHeatmapGeom.surfaceWidth - estBadgeW - 4),
                   ),
                 );
                 const badgeTop = Math.max(2, bar.y - 20);
@@ -1728,18 +1731,29 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
               {popoverTags.length > 0 && (
                 <div className="hm-pop-tags">
-                  {popoverTags.slice(0, 5).map((tag) => (
-                    <span key={tag} className="hm-pop-tag">
-                      {tag}
-                    </span>
-                  ))}
+                  {popoverTags.slice(0, 5).map((tag) => {
+                    const tagTone = tag.includes('顽固')
+                      ? 'is-stubborn'
+                      : tag.includes('已攻克')
+                        ? 'is-ok'
+                        : /抢拍|拖拍|踏板|偏重|不齐|时值|轻/.test(tag)
+                          ? 'is-warn'
+                          : '';
+                    return (
+                      <span key={tag} className={`hm-pop-tag ${tagTone}`}>
+                        {tag}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
 
               {popoverIssues.length > 0 && (
                 <div className="hm-pop-issues">
                   {popoverIssues.map((line, idx) => (
-                    <div key={`${inspectedBar.barIndex}-issue-${idx}`}>{line}</div>
+                    <div key={`${inspectedBar.barIndex}-issue-${idx}`} className="hm-pop-issue-item">
+                      {line}
+                    </div>
                   ))}
                 </div>
               )}
