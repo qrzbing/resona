@@ -7,7 +7,19 @@ import {
   useState,
 } from 'react';
 import * as alphaTab from '@coderline/alphatab';
-import { Columns2, Layers, LayoutList, Minus, Plus, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Columns2,
+  Layers,
+  LayoutList,
+  Minus,
+  Play,
+  Plus,
+  Repeat,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type {
   ActiveSelection,
   LoopRange,
@@ -19,7 +31,17 @@ import type {
   ThemeMode,
   TrackMixState,
 } from '../types';
+import type {
+  BarHeatmapRect,
+  HeatmapMode,
+  MeasureDiagnosis,
+  PracticeTake,
+  ScoreHeatmapGeometry,
+  StubbornProgressSummary,
+  TakeAnalysisResult,
+} from '../recordingTypes';
 import { beatKeyFromModel, noteKeyFromModel } from '../engine/alphatexSync';
+import { buildScoreHeatmapGeometry } from '../engine/scoreHeatmapGeometry';
 import {
   applyTrackMixState,
   auditionMidiNotes,
@@ -99,6 +121,15 @@ interface ScorePaneProps {
   onMidiEventsPlayed?: (events: alphaTab.midi.MidiEvent[], isCountingIn: boolean) => void;
   onMetronomeClick?: (beatIndex: number, isCountIn: boolean) => void;
   onPlaybackReset?: () => void;
+  heatmapMode?: HeatmapMode;
+  heatmapTake?: PracticeTake | null;
+  heatmapAnalysis?: TakeAnalysisResult | null;
+  heatmapStubborn?: StubbornProgressSummary | null;
+  heatmapMuted?: boolean;
+  onHeatmapModeChange?: (mode: HeatmapMode) => void;
+  onAuditionBarOriginal?: (barIndex: number) => void;
+  onAuditionBarRecorded?: (barIndex: number) => void;
+  onLoopBarRangeFromHeatmap?: (range: LoopRange) => void;
 }
 
 interface HighlightBox {
@@ -194,6 +225,59 @@ function isIosDevice(): boolean {
   );
 }
 
+function formatHeatmapBeat(beatInBar: number): string {
+  const rounded = Math.round(beatInBar * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+}
+
+function formatHeatmapSignedMs(ms: number): string {
+  const rounded = Math.round(ms);
+  return `${rounded > 0 ? '+' : ''}${rounded}ms`;
+}
+
+function formatPopoverNoteIssue(issue: MeasureDiagnosis['noteIssues'][number]): string {
+  const beatStr = `拍${formatHeatmapBeat(issue.beatInBar)}`;
+  const handStr = issue.hand === 'rh' ? '右手' : issue.hand === 'lh' ? '左手' : '';
+  const prefix = handStr ? `${beatStr} ${handStr}` : beatStr;
+
+  switch (issue.kind) {
+    case 'missed':
+      return `${prefix} 漏弹 ${issue.expectedNote ?? '音符'}`;
+    case 'wrong-pitch':
+      return `${prefix} 错音 应${issue.expectedNote ?? '?'}→弹${issue.actualNote ?? '?'}`;
+    case 'extra':
+      return `${prefix} 多弹 ${issue.actualNote ?? '音符'}`;
+    case 'timing': {
+      const delta = Math.round(issue.timingDeltaMs ?? 0);
+      const dir = delta < 0 ? '抢拍' : '拖拍';
+      const note = issue.expectedNote ? ` (${issue.expectedNote})` : '';
+      return `${prefix} ${dir} ${formatHeatmapSignedMs(delta)}${note}`;
+    }
+  }
+}
+
+function getBarSvgToneClass(
+  bar: BarHeatmapRect,
+  mode: ScoreHeatmapGeometry['mode'],
+): 'is-ok' | 'is-warn' | 'is-err' | 'is-stubborn' {
+  if (mode === 'stubborn' && bar.stubbornBar && bar.stubbornBar.stubbornCount > 0) {
+    return 'is-stubborn';
+  }
+  if (bar.badgeTone === 'err') return 'is-err';
+  if (bar.badgeTone === 'warn') return 'is-warn';
+  return 'is-ok';
+}
+
+function getBarBadgeToneClass(
+  bar: BarHeatmapRect,
+  mode: ScoreHeatmapGeometry['mode'],
+): 'is-err' | 'is-warn' | 'is-stubborn' {
+  if (mode === 'stubborn' && bar.stubbornBar && bar.stubbornBar.stubbornCount > 0) {
+    return 'is-stubborn';
+  }
+  return bar.badgeTone === 'err' ? 'is-err' : 'is-warn';
+}
+
 export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function ScorePane(
   {
     validAlphaTex,
@@ -242,6 +326,15 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     onMidiEventsPlayed,
     onMetronomeClick,
     onPlaybackReset,
+    heatmapMode = 'off',
+    heatmapTake = null,
+    heatmapAnalysis = null,
+    heatmapStubborn = null,
+    heatmapMuted = false,
+    onHeatmapModeChange,
+    onAuditionBarOriginal,
+    onAuditionBarRecorded,
+    onLoopBarRangeFromHeatmap,
   },
   ref,
 ) {
@@ -318,6 +411,13 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
   const [showIosTip, setShowIosTip] = useState(false);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [heatmapLayoutDirty, setHeatmapLayoutDirty] = useState(false);
+  const [heatmapGeometry, setHeatmapGeometry] = useState<ScoreHeatmapGeometry | null>(null);
+  const [inspectedBarIndex, setInspectedBarIndex] = useState<number | null>(null);
+
+  const prevHeatmapRenderTickRef = useRef(0);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const effectiveHeatmapMuted = Boolean(heatmapMuted || waitSessionActive);
 
   const maybeShowIosHint = useCallback(() => {
     if (!iosMuteHintDismissed && isIosDevice()) {
@@ -413,6 +513,7 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       console.error('[ScorePane] alphaTab error:', err);
       setRenderError(msg);
       setSfLoading(false);
+      setHeatmapLayoutDirty(false);
     });
 
     const applyPlayerMidiFilterAndCountIn = (targetApi: alphaTab.AlphaTabApi) => {
@@ -482,6 +583,10 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       applyLoopToApi(api, loopRangeRef.current, syncIndexRef.current);
       lastPlayedTickRef.current = args.currentTick;
       callbacksRef.current.onProgressChange(args.currentTick, args.endTick);
+    });
+
+    api.renderStarted.on(() => {
+      setHeatmapLayoutDirty(true);
     });
 
     api.postRenderFinished.on(() => {
@@ -842,6 +947,66 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
     }
   }, [selection, renderTick, layoutMode, activeTrackIndex]);
 
+  // Recompute heatmap geometry only when heatmap inputs or postRenderFinished (renderTick) update
+  useEffect(() => {
+    const renderCompleted = prevHeatmapRenderTickRef.current !== renderTick;
+    if (renderCompleted) {
+      prevHeatmapRenderTickRef.current = renderTick;
+      setHeatmapLayoutDirty(false);
+    }
+
+    if (heatmapMode === 'off' || !heatmapTake) {
+      setHeatmapGeometry(null);
+      return;
+    }
+
+    const api = apiRef.current;
+    const hostEl = hostRef.current;
+    if (!api || !hostEl) {
+      setHeatmapGeometry(null);
+      return;
+    }
+
+    const nextGeometry = buildScoreHeatmapGeometry({
+      api,
+      hostEl,
+      validAlphaTex,
+      mode: heatmapMode,
+      take: heatmapTake,
+      analysis: heatmapAnalysis,
+      stubborn: heatmapStubborn,
+    });
+    setHeatmapGeometry(nextGeometry);
+  }, [heatmapMode, heatmapTake, heatmapAnalysis, heatmapStubborn, validAlphaTex, renderTick]);
+
+  // Close measure inspection popover when mode, mute state, or active take changes
+  useEffect(() => {
+    setInspectedBarIndex(null);
+  }, [heatmapMode, effectiveHeatmapMuted, heatmapTake?.id]);
+
+  // Close measure inspection popover on outside pointerdown or Escape key
+  useEffect(() => {
+    if (inspectedBarIndex === null) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('.hm-bar-badge')) return;
+      setInspectedBarIndex(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspectedBarIndex(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [inspectedBarIndex]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -985,6 +1150,82 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
 
   const hasStringedTrack = tracks.some((t) => t.isStringed);
 
+  const canShowStubborn = Boolean(heatmapStubborn && heatmapStubborn.takeCount >= 2);
+  const stubbornNoteCount = heatmapStubborn?.stubbornNotes.length ?? 0;
+  const activeHeatmapGeom =
+    heatmapMode !== 'off' && heatmapTake && heatmapGeometry ? heatmapGeometry : null;
+  const badgeBars = activeHeatmapGeom
+    ? activeHeatmapGeom.bars.filter((bar) => bar.badgeText !== null)
+    : [];
+  const inspectedBar =
+    inspectedBarIndex !== null &&
+    activeHeatmapGeom &&
+    !effectiveHeatmapMuted &&
+    !heatmapLayoutDirty
+      ? (activeHeatmapGeom.bars.find((bar) => bar.barIndex === inspectedBarIndex) ?? null)
+      : null;
+
+  let popoverStyle: { left: number; top: number } | null = null;
+  let popoverHeadMeta = '';
+  let popoverTags: string[] = [];
+  let popoverIssues: string[] = [];
+
+  if (inspectedBar && activeHeatmapGeom) {
+    const POPOVER_W = 240;
+    const POPOVER_H = 196;
+    const rawLeft = inspectedBar.x + inspectedBar.w / 2 - POPOVER_W / 2;
+    const clampedLeft = Math.max(
+      8,
+      Math.min(rawLeft, Math.max(8, activeHeatmapGeom.surfaceWidth - 248)),
+    );
+    const spaceBelow = activeHeatmapGeom.surfaceHeight - (inspectedBar.y + inspectedBar.h);
+    const preferBelow = inspectedBar.y < POPOVER_H + 16 || spaceBelow >= POPOVER_H;
+    const rawTop = preferBelow
+      ? inspectedBar.y + inspectedBar.h + 8
+      : inspectedBar.y - POPOVER_H - 8;
+    const clampedTop = Math.max(
+      8,
+      Math.min(rawTop, Math.max(8, activeHeatmapGeom.surfaceHeight - 120)),
+    );
+    popoverStyle = { left: clampedLeft, top: clampedTop };
+
+    if (activeHeatmapGeom.mode === 'stubborn' && inspectedBar.stubbornBar) {
+      const sb = inspectedBar.stubbornBar;
+      const accPct = Math.round(sb.avgPitchAccuracy * 100);
+      popoverHeadMeta =
+        sb.stubbornCount > 0
+          ? `${sb.attempts}遍 · 顽固 ${sb.stubbornCount} · 音准 ${accPct}%`
+          : `${sb.attempts}遍 · 均音准 ${accPct}%`;
+      popoverTags = sb.issueTags;
+      const barStubbornNotes = (heatmapStubborn?.stubbornNotes ?? []).filter(
+        (n) => n.barIndex === inspectedBar.barIndex,
+      );
+      if (barStubbornNotes.length > 0) {
+        popoverIssues = barStubbornNotes.slice(0, 4).map((n) => n.summaryText);
+      } else {
+        const barImprovingNotes = (heatmapStubborn?.improvingNotes ?? []).filter(
+          (n) => n.barIndex === inspectedBar.barIndex,
+        );
+        if (barImprovingNotes.length > 0) {
+          popoverIssues = barImprovingNotes.slice(0, 4).map((n) => n.summaryText);
+        } else if (inspectedBar.diagnosis?.noteIssues.length) {
+          popoverIssues = inspectedBar.diagnosis.noteIssues
+            .slice(0, 4)
+            .map(formatPopoverNoteIssue);
+        }
+      }
+    } else if (inspectedBar.diagnosis) {
+      const diag = inspectedBar.diagnosis;
+      const accPct = Math.round(diag.pitchAccuracy * 100);
+      popoverHeadMeta =
+        diag.meanRelativeTimingMs !== null && Math.abs(diag.meanRelativeTimingMs) >= 20
+          ? `音准 ${accPct}% · ${formatHeatmapSignedMs(diag.meanRelativeTimingMs)}`
+          : `音准 ${accPct}% · 强度 ${diag.issueSeverity}`;
+      popoverTags = diag.issueTags;
+      popoverIssues = diag.noteIssues.slice(0, 4).map(formatPopoverNoteIssue);
+    }
+  }
+
   return (
     <div className="score-pane">
       {/* Unified top score toolbar: multi-part track pills (left) + status badges & layout/zoom (right) */}
@@ -1127,6 +1368,88 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
         </div>
       </div>
 
+      {/* Phase 2A Floating Score Heatmap Mode Bar */}
+      {heatmapTake && !effectiveHeatmapMuted && onHeatmapModeChange && (
+        <div className="hm-toolbar-bar" role="toolbar" aria-label="五线谱热力图模式">
+          <button
+            type="button"
+            className={`hm-mode-btn ${heatmapMode === 'off' ? 'is-active' : ''}`}
+            aria-pressed={heatmapMode === 'off'}
+            onClick={() => onHeatmapModeChange('off')}
+          >
+            关闭
+          </button>
+          <button
+            type="button"
+            className={`hm-mode-btn ${heatmapMode === 'single' ? 'is-active' : ''}`}
+            aria-pressed={heatmapMode === 'single'}
+            disabled={!heatmapAnalysis}
+            title={
+              heatmapAnalysis
+                ? '在五线谱上标注本遍录音的小节热力与异常音符'
+                : '暂无本遍录音分析数据'
+            }
+            onClick={() => onHeatmapModeChange('single')}
+          >
+            本遍热力
+          </button>
+          <button
+            type="button"
+            className={`hm-mode-btn ${heatmapMode === 'stubborn' ? 'is-active' : ''}`}
+            aria-pressed={heatmapMode === 'stubborn'}
+            disabled={!canShowStubborn}
+            title={
+              canShowStubborn && heatmapStubborn
+                ? `聚合近 ${heatmapStubborn.takeCount} 遍同段录音，仅突出每遍反复出错的顽固音符`
+                : '同一段落至少录制 2 遍后可开启顽固错音热力图'
+            }
+            onClick={() => onHeatmapModeChange('stubborn')}
+          >
+            <span>顽固热力</span>
+            {canShowStubborn && stubbornNoteCount > 0 && (
+              <span
+                style={{
+                  fontSize: '10px',
+                  lineHeight: 1.35,
+                  padding: '0 4px',
+                  borderRadius: '99px',
+                  background: 'color-mix(in srgb, currentColor 16%, transparent)',
+                }}
+              >
+                {stubbornNoteCount}
+              </span>
+            )}
+          </button>
+
+          {activeHeatmapGeom?.staleScoreWarning && (
+            <span
+              className="hm-warn-chip"
+              title="录音后曲谱已有改动，为避免错位已隐藏单音标记，仅保留小节参考"
+            >
+              <AlertTriangle size={12} />
+              <span>谱面已改动，仅显示小节参考</span>
+            </span>
+          )}
+
+          {activeHeatmapGeom?.trackHiddenWarning && (
+            <span className="hm-warn-chip">
+              <AlertTriangle size={12} />
+              <span>当前视图未显示录制声部</span>
+              <button
+                type="button"
+                className="hm-pop-btn"
+                onClick={() => {
+                  const hasRecordedTrack = tracks.some((t) => t.index === heatmapTake.trackIndex);
+                  onScoreViewModeChange(hasRecordedTrack ? heatmapTake.trackIndex : 'all');
+                }}
+              >
+                切回声部
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
       {/* iOS silent switch reminder */}
       {showIosTip && !iosMuteHintDismissed && (
         <div className="ios-hint-banner">
@@ -1169,6 +1492,117 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
       >
         <div className="score-stage">
           <div ref={hostRef} className="alphatab-host" />
+
+          {/* Phase 2A Layer 1: Pure SVG score heatmap (bar fills, 3px strips, abnormal note rings) */}
+          {activeHeatmapGeom &&
+            activeHeatmapGeom.surfaceWidth > 0 &&
+            activeHeatmapGeom.surfaceHeight > 0 && (
+              <svg
+                className={`score-heatmap-svg ${effectiveHeatmapMuted ? 'is-muted' : ''} ${
+                  heatmapLayoutDirty ? 'is-dirty' : ''
+                }`}
+                width={activeHeatmapGeom.surfaceWidth}
+                height={activeHeatmapGeom.surfaceHeight}
+                viewBox={`0 0 ${activeHeatmapGeom.surfaceWidth} ${activeHeatmapGeom.surfaceHeight}`}
+                overflow="visible"
+                style={{
+                  width: activeHeatmapGeom.surfaceWidth,
+                  height: activeHeatmapGeom.surfaceHeight,
+                  pointerEvents: 'none',
+                }}
+                aria-hidden="true"
+              >
+                {activeHeatmapGeom.bars.map((bar) => {
+                  // In stubborn mode, skip clean bars so only stubborn/weak bars stand out
+                  if (
+                    activeHeatmapGeom.mode === 'stubborn' &&
+                    bar.badgeText === null &&
+                    (bar.stubbornBar?.stubbornCount ?? 0) === 0
+                  ) {
+                    return null;
+                  }
+                  const toneCls = getBarSvgToneClass(bar, activeHeatmapGeom.mode);
+                  const rectW = Math.max(1, bar.w);
+                  const rectH = Math.max(1, bar.h);
+                  return (
+                    <g key={`hm-bar-${bar.barIndex}`}>
+                      <rect
+                        className={`hm-bar-fill ${toneCls}`}
+                        x={bar.x}
+                        y={bar.y}
+                        width={rectW}
+                        height={rectH}
+                        rx={4}
+                      />
+                      <rect
+                        className={`hm-bar-strip ${toneCls}`}
+                        x={bar.x}
+                        y={bar.y}
+                        width={rectW}
+                        height={3}
+                        rx={1.5}
+                      />
+                    </g>
+                  );
+                })}
+
+                {activeHeatmapGeom.notes.map((note) => {
+                  const kindCls = `is-${note.kind}`;
+                  const slashDx = note.rx * 0.68;
+                  const slashDy = note.ry * 0.68;
+                  return (
+                    <g key={note.id}>
+                      <title>{note.tooltip}</title>
+                      <ellipse
+                        className={`hm-note-ring ${kindCls}`}
+                        cx={note.cx}
+                        cy={note.cy}
+                        rx={note.rx}
+                        ry={note.ry}
+                      />
+                      {note.kind === 'missed' && (
+                        <line
+                          className="hm-note-ring is-missed"
+                          x1={note.cx - slashDx}
+                          y1={note.cy + slashDy}
+                          x2={note.cx + slashDx}
+                          y2={note.cy - slashDy}
+                          style={{ fill: 'none', strokeDasharray: 'none' }}
+                        />
+                      )}
+                      {note.kind === 'rush' && (
+                        <path
+                          className="hm-timing-arrow is-rush"
+                          d={`M ${note.cx - note.rx - 5.5} ${note.cy} L ${note.cx - note.rx - 1.5} ${note.cy - 3} L ${note.cx - note.rx - 1.5} ${note.cy + 3} Z`}
+                        />
+                      )}
+                      {note.kind === 'drag' && (
+                        <path
+                          className="hm-timing-arrow is-drag"
+                          d={`M ${note.cx + note.rx + 5.5} ${note.cy} L ${note.cx + note.rx + 1.5} ${note.cy - 3} L ${note.cx + note.rx + 1.5} ${note.cy + 3} Z`}
+                        />
+                      )}
+                      {note.kind === 'stubborn' && (
+                        <ellipse
+                          className="hm-note-ring is-stubborn"
+                          cx={note.cx}
+                          cy={note.cy}
+                          rx={note.rx + 3.5}
+                          ry={note.ry + 3.5}
+                          style={{
+                            fill: 'none',
+                            strokeDasharray: '3 2.5',
+                            strokeWidth: 1.4,
+                            opacity: 0.85,
+                          }}
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+
           <div className="score-overlay" aria-hidden="true">
             {highlightBoxes.map((b) => {
               const isActiveTrackBox = b.trackIndex === activeTrackIndex;
@@ -1202,6 +1636,151 @@ export const ScorePane = forwardRef<ScorePaneHandle, ScorePaneProps>(function Sc
               );
             })}
           </div>
+
+          {/* Phase 2A Layer 2: Clickable top-right problem bar badges */}
+          {activeHeatmapGeom && badgeBars.length > 0 && (
+            <div
+              className={`score-heatmap-badges ${
+                effectiveHeatmapMuted || heatmapLayoutDirty ? 'is-muted' : ''
+              }`}
+              style={{
+                width: activeHeatmapGeom.surfaceWidth,
+                height: activeHeatmapGeom.surfaceHeight,
+              }}
+            >
+              {badgeBars.map((bar) => {
+                const badgeCls = getBarBadgeToneClass(bar, activeHeatmapGeom.mode);
+                const isSelected = inspectedBarIndex === bar.barIndex;
+                const badgeLeft = Math.max(
+                  2,
+                  Math.min(
+                    Math.max(bar.x + 2, bar.x + bar.w - 48),
+                    Math.max(2, activeHeatmapGeom.surfaceWidth - 56),
+                  ),
+                );
+                const badgeTop = Math.max(2, bar.y - 20);
+                return (
+                  <button
+                    key={`hm-badge-${bar.barIndex}`}
+                    type="button"
+                    className={`hm-bar-badge ${badgeCls} ${isSelected ? 'is-selected' : ''}`}
+                    style={{ left: badgeLeft, top: badgeTop }}
+                    tabIndex={effectiveHeatmapMuted || heatmapLayoutDirty ? -1 : 0}
+                    aria-expanded={isSelected}
+                    title={`M${bar.barIndex + 1}：${bar.badgeText}（点击查看详情与试听）`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onTouchStart={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (effectiveHeatmapMuted || heatmapLayoutDirty) return;
+                      setInspectedBarIndex((prev) => (prev === bar.barIndex ? null : bar.barIndex));
+                    }}
+                  >
+                    {bar.badgeText}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Phase 2A Measure inspection popover */}
+          {inspectedBar && popoverStyle && (
+            <div
+              ref={popoverRef}
+              className="hm-bar-popover"
+              role="dialog"
+              aria-label={`第 ${inspectedBar.barIndex + 1} 小节练习诊断`}
+              style={{ left: popoverStyle.left, top: popoverStyle.top }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
+              onTouchStart={(e) => {
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+            >
+              <div className="hm-pop-head">
+                <span>
+                  <strong>M{inspectedBar.barIndex + 1}</strong>
+                  {popoverHeadMeta ? ` · ${popoverHeadMeta}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn-xs"
+                  onClick={() => setInspectedBarIndex(null)}
+                  aria-label="关闭小节详情"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              {popoverTags.length > 0 && (
+                <div className="hm-pop-tags">
+                  {popoverTags.slice(0, 5).map((tag) => (
+                    <span key={tag} className="hm-pop-tag">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {popoverIssues.length > 0 && (
+                <div className="hm-pop-issues">
+                  {popoverIssues.map((line, idx) => (
+                    <div key={`${inspectedBar.barIndex}-issue-${idx}`}>{line}</div>
+                  ))}
+                </div>
+              )}
+
+              <div className="hm-pop-actions">
+                <button
+                  type="button"
+                  className="hm-pop-btn"
+                  disabled={!onAuditionBarOriginal}
+                  onClick={() => onAuditionBarOriginal?.(inspectedBar.barIndex)}
+                >
+                  <Volume2 size={12} />
+                  <span>听原谱</span>
+                </button>
+                <button
+                  type="button"
+                  className="hm-pop-btn"
+                  disabled={!onAuditionBarRecorded}
+                  onClick={() => onAuditionBarRecorded?.(inspectedBar.barIndex)}
+                >
+                  <Play size={12} />
+                  <span>听我弹的</span>
+                </button>
+                <button
+                  type="button"
+                  className="hm-pop-btn is-primary"
+                  disabled={!onLoopBarRangeFromHeatmap}
+                  onClick={() => {
+                    onLoopBarRangeFromHeatmap?.({
+                      startBar: inspectedBar.barIndex,
+                      endBar: inspectedBar.barIndex,
+                    });
+                    setInspectedBarIndex(null);
+                  }}
+                >
+                  <Repeat size={12} />
+                  <span>设循环</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
