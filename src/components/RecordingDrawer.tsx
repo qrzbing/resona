@@ -6,9 +6,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Download,
+  Eye,
   FileText,
+  Headphones,
   Layers,
+  Music,
   Pause,
   Play,
   Repeat,
@@ -21,11 +25,14 @@ import {
 } from 'lucide-react';
 import type { LoopRange } from '../types';
 import type {
+  HeatmapMode,
   MeasureDiagnosis,
   PracticeTake,
   RecordingHandTarget,
   ReplayOutputTarget,
   ReplaySnapshot,
+  StubbornNoteInsight,
+  StubbornProgressSummary,
   TakeAnalysisResult,
 } from '../recordingTypes';
 
@@ -56,6 +63,14 @@ export interface RecordingDrawerProps {
   onCopyAiReport: (take: PracticeTake, analysis: TakeAnalysisResult) => Promise<boolean> | boolean;
   onExportMarkdown: (take: PracticeTake, analysis: TakeAnalysisResult) => void;
   onExportMidi: (take: PracticeTake, includeReference: boolean) => void;
+  heatmapMode?: HeatmapMode;
+  stubbornSummary?: StubbornProgressSummary | null;
+  suggestedLoop?: LoopRange | null;
+  onHeatmapModeChange?: (mode: HeatmapMode) => void;
+  onAuditionBarOriginal?: (barIndex: number) => void;
+  onAuditionBarRecorded?: (barIndex: number) => void;
+  onAuditionNotePitch?: (midi: number) => void;
+  onJumpToBar?: (barIndex: number) => void;
 }
 
 const REPLAY_SPEEDS = [0.5, 0.75, 1.0];
@@ -149,6 +164,42 @@ function formatPedalSummary(analysis: TakeAnalysisResult): string {
   return parts.join(' · ');
 }
 
+function getDeltaTone(
+  delta: number,
+  lowerIsBetter: boolean,
+): 'is-better' | 'is-worse' | 'is-flat' {
+  const rounded = Math.round(delta);
+  if (rounded === 0) return 'is-flat';
+  const improved = lowerIsBetter ? rounded < 0 : rounded > 0;
+  return improved ? 'is-better' : 'is-worse';
+}
+
+function formatDeltaArrow(delta: number): string {
+  const rounded = Math.round(delta);
+  if (rounded < 0) return ' ↓';
+  if (rounded > 0) return ' ↑';
+  return '';
+}
+
+function formatStubbornDetail(item: StubbornNoteInsight): string {
+  if (item.dominantKind === 'wrong-pitch' && item.mostCommonWrongNote) {
+    return `常弹成 ${item.mostCommonWrongNote}`;
+  }
+  if (item.dominantKind === 'missed') {
+    return '常漏弹';
+  }
+  if (item.dominantKind === 'timing' && item.avgTimingErrorMs !== null) {
+    return `均偏 ${formatSignedInt(item.avgTimingErrorMs)}ms`;
+  }
+  if (item.mostCommonWrongNote) {
+    return `常弹成 ${item.mostCommonWrongNote}`;
+  }
+  if (item.avgTimingErrorMs !== null) {
+    return `均偏 ${formatSignedInt(item.avgTimingErrorMs)}ms`;
+  }
+  return '音准不稳';
+}
+
 export function RecordingDrawer({
   open,
   scoreTitle,
@@ -176,6 +227,14 @@ export function RecordingDrawer({
   onCopyAiReport,
   onExportMarkdown,
   onExportMidi,
+  heatmapMode = 'off',
+  stubbornSummary = null,
+  suggestedLoop = null,
+  onHeatmapModeChange,
+  onAuditionBarOriginal,
+  onAuditionBarRecorded,
+  onAuditionNotePitch,
+  onJumpToBar,
 }: RecordingDrawerProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [includeRefMidi, setIncludeRefMidi] = useState(false);
@@ -221,6 +280,18 @@ export function RecordingDrawer({
 
   const isScoreChanged = Boolean(selectedTake && selectedTake.scoreHash !== scoreHash);
   const isNoteDirty = Boolean(selectedTake && noteDraft !== (selectedTake.userNote ?? ''));
+
+  const stubbornReady = Boolean(stubbornSummary && stubbornSummary.takeCount >= 2);
+  const stubbornCount = stubbornSummary?.stubbornNotes.length ?? 0;
+  const effectiveSuggestedLoop = suggestedLoop ?? stubbornSummary?.suggestedLoop ?? null;
+  const smartLoopLabel = effectiveSuggestedLoop ? formatScope(effectiveSuggestedLoop) : null;
+  const hasStubbornSection = Boolean(
+    stubbornReady &&
+      stubbornSummary &&
+      (stubbornSummary.latestDiff ||
+        stubbornSummary.conqueredNotes.length > 0 ||
+        stubbornSummary.stubbornNotes.length > 0),
+  );
 
   const handleCopyAiClick = async () => {
     if (!selectedTake || !selectedAnalysis) return;
@@ -419,6 +490,266 @@ export function RecordingDrawer({
                   <AlertTriangle size={15} />
                   <span>曲谱在录制后有过编辑，逐小节对比结果仅供参考</span>
                 </div>
+              )}
+
+              {/* 4.5. Phase 2A: Score Heatmap Control Strip + Smart Weakest-Window Loop CTA */}
+              <section className="rec-hm-panel" aria-label="五线谱热力标注与智能循环">
+                <div className="rec-hm-bar">
+                  <span className="rec-hm-label">热力图：</span>
+                  <div className="rec-hm-seg" role="group" aria-label="五线谱热力模式切换">
+                    <button
+                      type="button"
+                      className={`rec-hm-seg-btn ${heatmapMode === 'off' ? 'is-active' : ''}`}
+                      onClick={() => onHeatmapModeChange?.('off')}
+                      aria-pressed={heatmapMode === 'off'}
+                    >
+                      关闭
+                    </button>
+                    <button
+                      type="button"
+                      className={`rec-hm-seg-btn ${heatmapMode === 'single' ? 'is-active' : ''}`}
+                      disabled={!selectedAnalysis}
+                      onClick={() => onHeatmapModeChange?.('single')}
+                      aria-pressed={heatmapMode === 'single'}
+                      title={
+                        selectedAnalysis
+                          ? '在五线谱上实时标注本遍错音、漏音与抢拖拍'
+                          : '当前录制暂无逐音分析'
+                      }
+                    >
+                      本遍热力
+                    </button>
+                    <button
+                      type="button"
+                      className={`rec-hm-seg-btn is-stubborn ${
+                        heatmapMode === 'stubborn' ? 'is-active' : ''
+                      }`}
+                      disabled={!stubbornReady}
+                      onClick={() => onHeatmapModeChange?.('stubborn')}
+                      aria-pressed={heatmapMode === 'stubborn'}
+                      title={
+                        stubbornReady
+                          ? `叠加显示近 ${stubbornSummary?.takeCount ?? 2} 遍重复出错的顽固音`
+                          : '同范围至少录制 2 遍后解锁顽固热力图'
+                      }
+                    >
+                      {stubbornReady ? `顽固热力 (${stubbornCount})` : '顽固热力'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className={`rec-view-score-btn ${heatmapMode !== 'off' ? 'is-active' : ''}`}
+                    onClick={onClose}
+                    title="收起复盘抽屉，直接在五线谱上查看热力标注"
+                  >
+                    <Eye size={12} />
+                    <span>看谱面</span>
+                  </button>
+                </div>
+
+                {effectiveSuggestedLoop && smartLoopLabel && (
+                  <button
+                    type="button"
+                    className="rec-smart-loop-btn"
+                    onClick={() => onPracticeBarRange(effectiveSuggestedLoop)}
+                    title={`将系统定位的最薄弱片段 ${smartLoopLabel} 一键设为 A–B 循环`}
+                  >
+                    <span className="rec-smart-loop-main">
+                      <Repeat size={14} />
+                      <span>死磕最弱段 {smartLoopLabel}</span>
+                    </span>
+                    <span className="rec-smart-loop-tag">一键循环</span>
+                  </button>
+                )}
+              </section>
+
+              {/* 4.6. Phase 2A: Cross-Take Progress Diff & Stubborn Mistakes Card */}
+              {hasStubbornSection && stubbornSummary && (
+                <section className="sf-section">
+                  <div className="sf-section-head">
+                    <h3 className="sf-section-title">跨遍进步与顽固错音</h3>
+                    <span className="sf-section-hint">近 {stubbornSummary.takeCount} 遍同范围对比</span>
+                  </div>
+
+                  <div className="rec-stubborn-card">
+                    {/* A/B Progress Summary Banner */}
+                    {stubbornSummary.latestDiff && (
+                      <div className="rec-diff-strip">
+                        <div className="rec-diff-head">
+                          <span className="rec-diff-pair">
+                            Take #{stubbornSummary.latestDiff.baseTakeNumber} → Take #
+                            {stubbornSummary.latestDiff.targetTakeNumber}
+                          </span>
+                          <span
+                            className={`rec-diff-score ${getDeltaTone(
+                              stubbornSummary.latestDiff.scoreDelta,
+                              false,
+                            )}`}
+                          >
+                            综合 {formatSignedInt(stubbornSummary.latestDiff.scoreDelta)}分
+                          </span>
+                        </div>
+                        <div className="rec-diff-metrics">
+                          <span
+                            className={`rec-diff-metric ${getDeltaTone(
+                              stubbornSummary.latestDiff.errorCountDelta,
+                              true,
+                            )}`}
+                          >
+                            错漏音 {formatSignedInt(stubbornSummary.latestDiff.errorCountDelta)}
+                            {formatDeltaArrow(stubbornSummary.latestDiff.errorCountDelta)}
+                          </span>
+                          <span
+                            className={`rec-diff-metric ${getDeltaTone(
+                              stubbornSummary.latestDiff.jitterDeltaMs,
+                              true,
+                            )}`}
+                          >
+                            节奏抖动 {formatSignedInt(stubbornSummary.latestDiff.jitterDeltaMs)}ms
+                            {formatDeltaArrow(stubbornSummary.latestDiff.jitterDeltaMs)}
+                          </span>
+                        </div>
+                        <div className="rec-diff-pills">
+                          <span className="rec-diff-pill is-fixed">
+                            已改对 {stubbornSummary.latestDiff.fixedNotes.length} 处
+                          </span>
+                          <span className="rec-diff-pill is-persistent">
+                            仍顽固 {stubbornSummary.latestDiff.persistentNotes.length} 处
+                          </span>
+                          {stubbornSummary.latestDiff.regressedNotes.length > 0 && (
+                            <span className="rec-diff-pill is-regressed">
+                              新失误 {stubbornSummary.latestDiff.regressedNotes.length} 处
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Conquered Celebration Strip */}
+                    {stubbornSummary.conqueredNotes.length > 0 && (
+                      <div className="rec-conquered-bar">
+                        <span className="rec-conquered-title">
+                          🎉 已攻克 {stubbornSummary.conqueredNotes.length} 处顽固错音：
+                        </span>
+                        <div className="rec-conquered-chips">
+                          {stubbornSummary.conqueredNotes.slice(0, 5).map((item) =>
+                            onJumpToBar ? (
+                              <button
+                                key={item.noteKey}
+                                type="button"
+                                className="rec-conquered-chip is-clickable"
+                                onClick={() => onJumpToBar(item.barIndex)}
+                                title={`定位到已攻克的 M${item.barIndex + 1} · ${item.expectedNoteName}`}
+                              >
+                                M{item.barIndex + 1}·{item.expectedNoteName} ✓
+                              </button>
+                            ) : (
+                              <span key={item.noteKey} className="rec-conquered-chip">
+                                M{item.barIndex + 1}·{item.expectedNoteName} ✓
+                              </span>
+                            ),
+                          )}
+                          {stubbornSummary.conqueredNotes.length > 5 && (
+                            <span className="rec-conquered-more">
+                              +{stubbornSummary.conqueredNotes.length - 5}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Stubborn Mistakes Top 5 List */}
+                    {stubbornSummary.stubbornNotes.length > 0 && (
+                      <div className="rec-stubborn-block">
+                        <div className="rec-stubborn-head">
+                          <span className="rec-stubborn-title">
+                            顽固错音聚焦（近 {stubbornSummary.takeCount} 遍共性错误）
+                          </span>
+                          <button
+                            type="button"
+                            className="rec-stubborn-focus-btn"
+                            onClick={() => {
+                              onHeatmapModeChange?.('stubborn');
+                              onClose();
+                            }}
+                            title="切换到顽固热力图并收起抽屉查看谱面"
+                          >
+                            <Eye size={11} />
+                            <span>在谱面仅看顽固音</span>
+                          </button>
+                        </div>
+
+                        <div className="rec-stubborn-list" role="list" aria-label="顽固错音 Top 5">
+                          {stubbornSummary.stubbornNotes.slice(0, 5).map((item) => (
+                            <div key={item.noteKey} role="listitem" className="rec-stubborn-item">
+                              <div className="rec-stubborn-info">
+                                <div className="rec-stubborn-main">
+                                  <span className="rec-stubborn-loc">
+                                    M{item.barIndex + 1} 拍{formatBeatLabel(item.beatInBar)}
+                                  </span>
+                                  <span className={`rec-hand-pill is-${item.hand}`}>
+                                    {item.hand === 'rh' ? '右' : '左'}
+                                  </span>
+                                  <strong className="rec-stubborn-note">
+                                    {item.expectedNoteName}
+                                  </strong>
+                                  <span className="rec-stubborn-rate">
+                                    {item.failCount}/{item.attempts}遍
+                                  </span>
+                                </div>
+                                <span className="rec-stubborn-detail">
+                                  {formatStubbornDetail(item)}
+                                </span>
+                              </div>
+
+                              <div className="rec-stubborn-actions">
+                                {onAuditionNotePitch && (
+                                  <button
+                                    type="button"
+                                    className="rec-mini-act-btn"
+                                    onClick={() => onAuditionNotePitch(item.expectedMidi)}
+                                    title={`试听标准音高 ${item.expectedNoteName}`}
+                                    aria-label={`试听 ${item.expectedNoteName}`}
+                                  >
+                                    <Volume2 size={11} />
+                                    <span>试听</span>
+                                  </button>
+                                )}
+                                {onJumpToBar && (
+                                  <button
+                                    type="button"
+                                    className="rec-mini-act-btn"
+                                    onClick={() => onJumpToBar(item.barIndex)}
+                                    title={`定位到五线谱 M${item.barIndex + 1}`}
+                                    aria-label={`定位到 M${item.barIndex + 1}`}
+                                  >
+                                    <Crosshair size={11} />
+                                    <span>定位</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="rec-mini-act-btn is-loop"
+                                  onClick={() =>
+                                    onPracticeBarRange({
+                                      startBar: item.barIndex,
+                                      endBar: item.barIndex,
+                                    })
+                                  }
+                                  title={`循环重练 M${item.barIndex + 1}`}
+                                  aria-label={`循环重练 M${item.barIndex + 1}`}
+                                >
+                                  <Repeat size={11} />
+                                  <span>循环</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
               )}
 
               {/* 5. 1:1 Replay Card */}
@@ -704,7 +1035,18 @@ export function RecordingDrawer({
                           <div key={m.barIndex} className="rec-weak-card">
                             <div className="rec-weak-top">
                               <div className="rec-weak-title">
-                                <span className="rec-bar-badge">M{m.barIndex + 1}</span>
+                                {onJumpToBar ? (
+                                  <button
+                                    type="button"
+                                    className="rec-bar-badge is-clickable"
+                                    onClick={() => onJumpToBar(m.barIndex)}
+                                    title={`点击定位到五线谱 M${m.barIndex + 1}`}
+                                  >
+                                    M{m.barIndex + 1}
+                                  </button>
+                                ) : (
+                                  <span className="rec-bar-badge">M{m.barIndex + 1}</span>
+                                )}
                                 <span
                                   className={`rec-bar-acc ${getScoreTone(m.pitchAccuracy * 100)}`}
                                 >
@@ -718,20 +1060,44 @@ export function RecordingDrawer({
                                   ))}
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                className="rec-loop-btn"
-                                onClick={() =>
-                                  onPracticeBarRange({
-                                    startBar: m.barIndex,
-                                    endBar: m.barIndex,
-                                  })
-                                }
-                                title={`将 M${m.barIndex + 1} 设为 A-B 循环重练`}
-                              >
-                                <Repeat size={12} />
-                                <span>循环重练</span>
-                              </button>
+                              <div className="rec-compare-btns">
+                                {onAuditionBarOriginal && (
+                                  <button
+                                    type="button"
+                                    className="rec-compare-btn is-orig"
+                                    onClick={() => onAuditionBarOriginal(m.barIndex)}
+                                    title={`试听 M${m.barIndex + 1} 原谱示范`}
+                                  >
+                                    <Music size={11} />
+                                    <span>听原谱</span>
+                                  </button>
+                                )}
+                                {onAuditionBarRecorded && (
+                                  <button
+                                    type="button"
+                                    className="rec-compare-btn is-rec"
+                                    onClick={() => onAuditionBarRecorded(m.barIndex)}
+                                    title={`试听 M${m.barIndex + 1} 本遍实弹`}
+                                  >
+                                    <Headphones size={11} />
+                                    <span>听我弹的</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="rec-loop-btn"
+                                  onClick={() =>
+                                    onPracticeBarRange({
+                                      startBar: m.barIndex,
+                                      endBar: m.barIndex,
+                                    })
+                                  }
+                                  title={`将 M${m.barIndex + 1} 设为 A-B 循环重练`}
+                                >
+                                  <Repeat size={12} />
+                                  <span>循环重练</span>
+                                </button>
+                              </div>
                             </div>
 
                             {m.noteIssues.length > 0 && (
@@ -793,7 +1159,18 @@ export function RecordingDrawer({
                                   key={m.barIndex}
                                   className={`rec-measure-row ${hasProblem ? 'has-issue' : ''}`}
                                 >
-                                  <span className="rec-m-bar">M{m.barIndex + 1}</span>
+                                  {onJumpToBar ? (
+                                    <button
+                                      type="button"
+                                      className="rec-m-bar is-clickable"
+                                      onClick={() => onJumpToBar(m.barIndex)}
+                                      title={`定位到 M${m.barIndex + 1}`}
+                                    >
+                                      M{m.barIndex + 1}
+                                    </button>
+                                  ) : (
+                                    <span className="rec-m-bar">M{m.barIndex + 1}</span>
+                                  )}
                                   <span
                                     className={`rec-m-acc ${getScoreTone(m.pitchAccuracy * 100)}`}
                                   >
@@ -812,20 +1189,44 @@ export function RecordingDrawer({
                                       <span className="rec-m-ok">稳</span>
                                     )}
                                     {hasProblem && (
-                                      <button
-                                        type="button"
-                                        className="rec-m-loop-mini"
-                                        onClick={() =>
-                                          onPracticeBarRange({
-                                            startBar: m.barIndex,
-                                            endBar: m.barIndex,
-                                          })
-                                        }
-                                        title={`循环重练 M${m.barIndex + 1}`}
-                                        aria-label={`将 M${m.barIndex + 1} 设为循环重练`}
-                                      >
-                                        <Repeat size={11} />
-                                      </button>
+                                      <div className="rec-m-actions">
+                                        {onAuditionBarOriginal && (
+                                          <button
+                                            type="button"
+                                            className="rec-m-ico-mini is-orig"
+                                            onClick={() => onAuditionBarOriginal(m.barIndex)}
+                                            title={`听原谱 M${m.barIndex + 1}`}
+                                            aria-label={`试听 M${m.barIndex + 1} 原谱`}
+                                          >
+                                            <Music size={11} />
+                                          </button>
+                                        )}
+                                        {onAuditionBarRecorded && (
+                                          <button
+                                            type="button"
+                                            className="rec-m-ico-mini is-rec"
+                                            onClick={() => onAuditionBarRecorded(m.barIndex)}
+                                            title={`听我弹的 M${m.barIndex + 1}`}
+                                            aria-label={`试听 M${m.barIndex + 1} 本遍实弹`}
+                                          >
+                                            <Headphones size={11} />
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          className="rec-m-loop-mini"
+                                          onClick={() =>
+                                            onPracticeBarRange({
+                                              startBar: m.barIndex,
+                                              endBar: m.barIndex,
+                                            })
+                                          }
+                                          title={`循环重练 M${m.barIndex + 1}`}
+                                          aria-label={`将 M${m.barIndex + 1} 设为循环重练`}
+                                        >
+                                          <Repeat size={11} />
+                                        </button>
+                                      </div>
                                     )}
                                   </div>
                                 </div>
