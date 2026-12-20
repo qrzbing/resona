@@ -210,7 +210,7 @@ export function extractWaitCheckpoints(
     const expectedLh = new Set<number>();
     for (const beat of step.beats) {
       if (beat.trackIndex !== targetTrackIndex) continue;
-      if (beat.isRest || beat.notes.length === 0) continue;
+      if (beat.isRest || beat.isGrace || beat.notes.length === 0) continue;
       if (!targetTrackIsTwoHand) {
         if (beat.staffIndex !== 0) continue;
         for (const note of beat.notes) {
@@ -761,7 +761,10 @@ export class WaitModeController {
       endTick,
     );
     this.timelineSteps = this.syncIndex.timeline.filter(
-      (s) => s.absoluteTick >= startTick && s.absoluteTick < endTick,
+      (s) =>
+        s.absoluteTick >= startTick &&
+        s.absoluteTick < endTick &&
+        s.beats.some((b) => !b.isGrace),
     );
 
     this.nextCheckpointIdx = this.checkpoints.findIndex((cp) => cp.tick >= fromTick);

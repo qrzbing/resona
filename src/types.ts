@@ -194,6 +194,7 @@ export interface BeatSyncEntry {
   voiceIndex: number;
   beatIndex: number;
   isRest: boolean;
+  isGrace?: boolean;
   barStartTick: number;
   tickInBar: number;
   absoluteTick: number;

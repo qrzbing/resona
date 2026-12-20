@@ -380,6 +380,7 @@ function buildSyncIndexFromAst(
             voiceIndex: voice.index,
             beatIndex: modelBeat.index,
             isRest: modelBeat.isRest,
+            isGrace: modelBeat.graceType !== alphaTab.model.GraceType.None,
             barStartTick,
             tickInBar: modelBeat.playbackStart,
             absoluteTick: barStartTick + modelBeat.playbackStart,

@@ -46,6 +46,16 @@ import {
   triggerFileDownload,
   type ParsedImportCandidate,
 } from '../engine/markdownCodec';
+import { getInstrumentFamilyLabel } from '../engine/alphatexSync';
+import {
+  EXTERNAL_SCORE_EXTENSIONS,
+  convertExternalScoreToCandidate,
+  inspectExternalScoreBytes,
+  isExternalScoreFileName,
+  isMuseScoreProjectFileName,
+  looksLikeMusicXmlText,
+  type InspectedExternalScore,
+} from '../engine/scoreImport';
 import { copyTextToClipboard, extractShareToken } from '../engine/shareLink';
 import {
   buildGiteaCorsSnippet,
@@ -151,6 +161,22 @@ type DrawerTab = 'library' | 'git' | 'import' | 'backup';
 const ALL_FOLDERS_KEY = '__ALL__';
 const ROOT_FOLDER_KEY = '__ROOT__';
 const PERSONAL_LOCAL_SCOPE = '__PERSONAL__';
+const SCORE_FILE_ACCEPT = [
+  '.atex',
+  '.alphatex',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  ...EXTERNAL_SCORE_EXTENSIONS,
+  '.mscz',
+  '.mscx',
+  'text/plain',
+  'text/markdown',
+  'application/json',
+  'application/xml',
+  'text/xml',
+].join(',');
 
 function formatSyncTime(ts?: number): string {
   if (!ts) return '尚未同步';
@@ -209,6 +235,10 @@ export function LibraryDrawer({
   const [pasteText, setPasteText] = useState('');
   const [candidates, setCandidates] = useState<ParsedImportCandidate[] | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
+  const [pendingExternal, setPendingExternal] = useState<InspectedExternalScore | null>(null);
+  const [extSelectedTracks, setExtSelectedTracks] = useState<Set<number>>(new Set());
+  const [extUnrollRepeats, setExtUnrollRepeats] = useState(true);
+  const [extRespellByKey, setExtRespellByKey] = useState(true);
   const [pendingBackup, setPendingBackup] = useState<BackupPayload | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -529,6 +559,16 @@ export function LibraryDrawer({
     }
   }, [gitUrlInput, gitProviderOverride]);
 
+  const selectedMelodicChannels = useMemo(() => {
+    if (!pendingExternal) return 0;
+    let total = 0;
+    for (const t of pendingExternal.tracks) {
+      if (!extSelectedTracks.has(t.index) || t.isPercussion) continue;
+      total += t.estimatedChannels;
+    }
+    return total;
+  }, [pendingExternal, extSelectedTracks]);
+
   if (!open) return null;
 
   const clearFeedback = () => {
@@ -698,9 +738,75 @@ export function LibraryDrawer({
     setSelectedIdx(new Set(list.map((_, i) => i)));
   };
 
+  const openExternalPreview = (inspected: InspectedExternalScore) => {
+    setCandidates(null);
+    setPendingExternal(inspected);
+    const initialTracks =
+      inspected.recommendedTrackIndices.length > 0
+        ? inspected.recommendedTrackIndices
+        : inspected.tracks.map((t) => t.index);
+    setExtSelectedTracks(new Set(initialTracks));
+    setExtUnrollRepeats(true);
+    setExtRespellByKey(true);
+  };
+
+  const confirmExternalImport = () => {
+    if (!pendingExternal) return;
+    clearFeedback();
+    const selectedTrackIndices = pendingExternal.tracks
+      .filter((t) => extSelectedTracks.has(t.index))
+      .map((t) => t.index);
+    if (selectedTrackIndices.length === 0) {
+      setErrorMsg('请至少勾选 1 个声部');
+      return;
+    }
+    try {
+      const result = convertExternalScoreToCandidate(pendingExternal, {
+        selectedTrackIndices,
+        unrollRepeats: pendingExternal.hasRepeats ? extUnrollRepeats : false,
+        respellByKeySignature: extRespellByKey,
+      });
+      onImportCandidates([result.candidate]);
+      setPendingExternal(null);
+      setPasteText('');
+      setLocalScope(PERSONAL_LOCAL_SCOPE);
+      setTab('library');
+
+      const summaryParts = [
+        `已导入「${result.candidate.title}」`,
+        `${result.stats.trackCount} 轨 · ${result.stats.barCount} 小节`,
+      ];
+      if (result.stats.pedalCount > 0) {
+        summaryParts.push(`含 ${result.stats.pedalCount} 处踏板`);
+      }
+      const warnText =
+        result.warnings.length > 0
+          ? `（${result.warnings.slice(0, 2).join('；')}${result.warnings.length > 2 ? ` 等 ${result.warnings.length} 条提示` : ''}）`
+          : '';
+      setStatusMsg(`${summaryParts.join(' · ')}${warnText}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '转换外部曲谱失败');
+    }
+  };
+
   const handleScoreFilePick = async (file: File) => {
     clearFeedback();
     try {
+      if (isMuseScoreProjectFileName(file.name)) {
+        setPendingExternal(null);
+        setCandidates(null);
+        setErrorMsg(
+          `无法直接导入 MuseScore 工程文件（${file.name}）。请在 MuseScore 中打开后选择「文件 → 导出 → MusicXML（.mxl）」，再导入导出的 .mxl 文件。`,
+        );
+        return;
+      }
+      if (isExternalScoreFileName(file.name)) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const inspected = inspectExternalScoreBytes(bytes, file.name);
+        openExternalPreview(inspected);
+        return;
+      }
+      setPendingExternal(null);
       const text = await file.text();
       if (file.name.toLowerCase().endsWith('.json')) {
         const parsed = validateBackupPayload(JSON.parse(text));
@@ -2085,20 +2191,21 @@ export function LibraryDrawer({
 
               <div className="info-card">
                 <p>
-                  支持导入纯 alphaTex（<strong>.atex</strong> / <strong>.alphatex</strong> /{' '}
-                  <strong>.txt</strong>）以及 Obsidian Markdown（<strong>.md</strong>，自动提取{' '}
-                  <code>```alphatex</code> 代码块并保留正文指法笔记）。
+                  支持导入 <strong>.atex</strong> / <strong>.md</strong>（自动提取{' '}
+                  <code>```alphatex</code> 并保留笔记），以及{' '}
+                  <strong>MusicXML（.mxl / .musicxml）</strong>与{' '}
+                  <strong>Guitar Pro（.gp / .gpx / .gp5）</strong>等外部曲谱。
                 </p>
                 <p className="info-tip">
-                  Obsidian 共享推荐：导出为 <code>.atex</code> 后放进库里，可在多篇笔记中用{' '}
-                  <code>![[曲名.atex]]</code> 直接复用（Tab Flow 原生支持）。
+                  MuseScore 曲谱请先导出：<code>MuseScore → 文件 → 导出 → MusicXML</code>；Obsidian
+                  共享推荐导出 <code>.atex</code> 后用 <code>![[曲名.atex]]</code> 复用。
                 </p>
               </div>
 
               <input
                 ref={scoreFileInputRef}
                 type="file"
-                accept=".atex,.alphatex,.md,.markdown,.txt,.json,text/plain,text/markdown,application/json"
+                accept={SCORE_FILE_ACCEPT}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -2113,8 +2220,160 @@ export function LibraryDrawer({
                 onClick={() => scoreFileInputRef.current?.click()}
               >
                 <Upload size={16} />
-                <span>选择本地文件（.atex / .alphatex / .md / .txt）</span>
+                <span>选择本地曲谱（.atex / .md / MusicXML / GP）</span>
               </button>
+
+              {pendingExternal && (() => {
+                const recTracks =
+                  pendingExternal.recommendedTrackIndices.length > 0
+                    ? pendingExternal.recommendedTrackIndices
+                    : pendingExternal.tracks.map((t) => t.index);
+                const isAllSelected = extSelectedTracks.size === pendingExternal.tracks.length;
+                const isRecommendedSelected =
+                  extSelectedTracks.size === recTracks.length &&
+                  recTracks.every((idx) => extSelectedTracks.has(idx));
+
+                return (
+                  <div className="multi-import-box ext-import-box">
+                    <div className="ext-import-head">
+                      <div className="ext-import-title-row">
+                        <span className="ext-format-badge">{pendingExternal.formatLabel}</span>
+                        <strong className="ext-import-title">
+                          {pendingExternal.title || pendingExternal.fileName}
+                        </strong>
+                        {pendingExternal.hasPedals && (
+                          <span className="tag-pill is-cached">含踏板</span>
+                        )}
+                      </div>
+                      <div className="ext-import-meta">
+                        {pendingExternal.artist ? `${pendingExternal.artist} · ` : ''}
+                        {pendingExternal.barCount} 小节 · {pendingExternal.tracks.length} 轨
+                      </div>
+                    </div>
+
+                    <div className="ext-track-head">
+                      <span>
+                        选择声部（已选 {extSelectedTracks.size}/{pendingExternal.tracks.length}）
+                      </span>
+                      {pendingExternal.tracks.length > 1 && (
+                        <div className="ext-quick-actions">
+                          <button
+                            type="button"
+                            className={`ext-quick-btn ${isRecommendedSelected ? 'is-active' : ''}`}
+                            onClick={() => setExtSelectedTracks(new Set(recTracks))}
+                          >
+                            推荐
+                          </button>
+                          <button
+                            type="button"
+                            className={`ext-quick-btn ${isAllSelected ? 'is-active' : ''}`}
+                            onClick={() =>
+                              setExtSelectedTracks(
+                                new Set(pendingExternal.tracks.map((t) => t.index)),
+                              )
+                            }
+                          >
+                            全选
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <ul className="ext-track-list">
+                      {pendingExternal.tracks.map((track) => {
+                        const checked = extSelectedTracks.has(track.index);
+                        const familyLabel = getInstrumentFamilyLabel(track.instrumentFamily);
+                        return (
+                          <li key={track.index}>
+                            <label className={`ext-track-row ${checked ? 'is-selected' : ''}`}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const next = new Set(extSelectedTracks);
+                                  if (checked) next.delete(track.index);
+                                  else next.add(track.index);
+                                  setExtSelectedTracks(next);
+                                }}
+                              />
+                              <div className="ext-track-info">
+                                <span className="ext-track-name">
+                                  {track.name || track.shortName || `声部 ${track.index + 1}`}
+                                </span>
+                                {track.isPercussion ? (
+                                  <span className="tag-pill">鼓组</span>
+                                ) : (
+                                  <>
+                                    <span className="tag-pill">{familyLabel}</span>
+                                    {track.isTwoHandPiano && (
+                                      <span className="tag-pill is-modified">双手钢琴</span>
+                                    )}
+                                  </>
+                                )}
+                                <span className="ext-track-count">{track.noteCount} 音符</span>
+                              </div>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    {selectedMelodicChannels > 15 && (
+                      <div className="git-inline-warn">
+                        当前已选声部预计占用 {selectedMelodicChannels} 个旋律 MIDI
+                        通道（超过标准 15 通道上限），建议仅勾选需要练习或伴奏的主要声部。
+                      </div>
+                    )}
+
+                    <div className="ext-options">
+                      {pendingExternal.hasRepeats && (
+                        <label className="git-checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={extUnrollRepeats}
+                            onChange={(e) => setExtUnrollRepeats(e.target.checked)}
+                          />
+                          <span>展开反复记号与跳房子为线性小节（推荐，保证等待模式不错拍）</span>
+                        </label>
+                      )}
+                      <label className="git-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={extRespellByKey}
+                          onChange={(e) => setExtRespellByKey(e.target.checked)}
+                        />
+                        <span>按调号整理钢琴等音拼写（如 D 大调写 C# 而非 Db）</span>
+                      </label>
+                    </div>
+
+                    <div className="library-actions-row">
+                      <button
+                        type="button"
+                        className="primary-btn-sm"
+                        disabled={extSelectedTracks.size === 0}
+                        onClick={confirmExternalImport}
+                      >
+                        <Check size={14} />
+                        <span>
+                          {pendingExternal.tracks.length > 1
+                            ? `导入所选声部（${extSelectedTracks.size}）`
+                            : '导入曲谱'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-btn-sm"
+                        onClick={() => {
+                          clearFeedback();
+                          setPendingExternal(null);
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {candidates && (
                 <div className="multi-import-box">
@@ -2159,7 +2418,7 @@ export function LibraryDrawer({
 
               <div className="paste-section">
                 <label className="field-label" htmlFor="paste-import-area">
-                  或直接粘贴 alphaTex / Markdown / 分享链接：
+                  或直接粘贴 alphaTex / Markdown / MusicXML / 分享链接：
                 </label>
                 <textarea
                   id="paste-import-area"
@@ -2167,7 +2426,7 @@ export function LibraryDrawer({
                   rows={6}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="粘贴纯 alphaTex 代码、含 ```alphatex 围栏的 Markdown 笔记，或 Resona 分享链接..."
+                  placeholder="粘贴 alphaTex 代码、含 ```alphatex 围栏的 Markdown、MusicXML 原文，或 Resona 分享链接..."
                 />
                 <button
                   type="button"
@@ -2179,6 +2438,17 @@ export function LibraryDrawer({
                       void handleOpenPastedShareLink(pasteText);
                       return;
                     }
+                    if (looksLikeMusicXmlText(pasteText)) {
+                      try {
+                        const bytes = new TextEncoder().encode(pasteText);
+                        const inspected = inspectExternalScoreBytes(bytes, 'pasted.musicxml');
+                        openExternalPreview(inspected);
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : '解析 MusicXML 失败');
+                      }
+                      return;
+                    }
+                    setPendingExternal(null);
                     handleParsedCandidates(parseImportedContent(pasteText));
                   }}
                 >
