@@ -73,8 +73,9 @@
 - **按 SHA 增量离线缓存**：基于 Git blob `sha` 持久化缓存至 IndexedDB——未改动曲谱断网秒开零流量，远端更新自动标出「有更新」，支持一键批量离线缓存，且自动保护本地改谱不被静默覆盖。
 - **隐私安全**：私有仓库 Access Token 与本地目录句柄均仅存于本机浏览器，不上传服务器，也不会随 JSON 整库备份导出。
 
-### 8. 本地曲库、Obsidian 工作流与无后端分享链接
-- **内置 7 首完整 `alphaTex` 曲谱**：[`scores/`](./scores) 目录开箱自带 6 首双手独奏曲谱 + 1 首《卡农 · 双钢琴联弹》合奏示例，并在曲库内置「新建空白谱 / 新建双钢琴」模板。
+### 8. 多格式曲谱导入（MuseScore / MusicXML / Guitar Pro）、本地曲库与无后端分享
+- **零依赖外部乐谱导入（练琴向）**：纯前端离线支持直接导入 **MuseScore 3/4 原生工程（`.mscz` / `.mscx`）**、**MusicXML（`.mxl` / `.musicxml` / `.xml`）**、**Guitar Pro（`.gp` / `.gpx` / `.gp5` / `.gp4` / `.gp3`）** 与 **Capella（`.cap` / `.capx`）**，并支持粘贴 MusicXML / `.mscx` 原文。导入预览支持**按声部勾选与 15 旋律通道预警**、**反复记号与跳房子自动展开为线性小节**（保障等待模式与伴奏严格同步）；MuseScore 原生解析保留 `<tpc>` 精确等音拼写、延音踏板、跨谱表（`<staffMove>`）自动归位、Linked 吉他六线谱与 23 件 GM 鼓组。
+- **内置 6 首双手独奏曲谱 + 官方 Git 公版曲库**：[`scores/`](./scores) 目录开箱自带 6 首完整双手钢琴独奏 `alphaTex` 曲谱，并预置官方公版 Git 曲库源（[`qrzbing/resona-collections`](https://github.com/qrzbing/resona-collections)，含《卡农 · 双钢琴联弹》等合奏与公版曲目，支持按需懒加载与离线缓存），同时内置「新建空白谱 / 新建双钢琴 / 新建乐队」模板。
 - **本地优先存储与备份**：基于 IndexedDB 持久化存储曲谱、收藏、笔记与偏好设置（自动降级 `localStorage`），支持整库 JSON 导出与恢复（合并或覆盖）。
 - **无缝衔接 Obsidian Tab Flow**：支持导入/导出独立 `.atex` 文件（可在 Obsidian 笔记中通过 `![[曲谱.atex]]` 嵌入）与 `.md` 文件（无损保留 ` ```alphatex ` 代码块上下的文字与指法笔记；单个 Markdown 含多段谱子时支持勾选批量导入）。
 - **纯前端无后端分享链接**：使用浏览器原生 `deflate-raw` + Base64URL 将曲谱与可选笔记压缩编码到 URL Hash（`#s=1.<payload>` 或内置曲短链 `#p=<presetId>`），无需任何后端数据库；支持一键复制链接、复制 Markdown 链接、系统原生分享与链接预览一键保存到本地曲库。
@@ -196,7 +197,7 @@ resona/
     │   ├── TextPane.tsx         # CodeMirror 6 alphaTex 编辑器（语法高亮与实时诊断）
     │   ├── PianoKeyboard.tsx    # 多点触控/电脑键盘虚拟钢琴与等待模式绿/红反馈
     │   ├── PracticeBar.tsx      # 移动端精简 7 键练琴底栏（「速度与循环」「分手与等待」聚合弹窗）
-    │   ├── LibraryDrawer.tsx    # 本地曲库管理、.md/.atex 导入导出、JSON 全量备份
+    │   ├── LibraryDrawer.tsx    # 本地曲库管理、.mscz/.mxl/.gp/.md/.atex 导入导出、Git/本地目录源与备份
     │   ├── MidiDrawer.tsx       # Web MIDI 收发配置、Roland Ch 4 识别、踏板策略与紧急止音
     │   ├── SoundFontDrawer.tsx  # 精选开源音源目录下载与本地 .sf2/.sf3 导入
     │   ├── NotesDrawer.tsx      # 单曲 Markdown 说明与指法笔记抽屉
@@ -218,6 +219,9 @@ resona/
         ├── soundfontCompat.ts   # SF2/SF3 校验、TinySoundFont 兼容修补与多镜像下载器
         ├── musicTheory.ts       # 调号解析、首调/固定调唱名与简谱换算、音高工具
         ├── markdownCodec.ts     # .md / .atex 解析与 Obsidian 无损导出编解码
+        ├── scoreImport.ts       # MusicXML / Guitar Pro / Capella / MuseScore 统一导入与反复展开管线
+        ├── zipReader.ts         # 零依赖 ZIP Central Directory 解析与 DecompressionStream 解压
+        ├── mscz/                # 原生 MuseScore 3/4 (.mscz/.mscx) 解析、跨谱表/踏板/TAB/鼓组与 alphaTex 发射器
         ├── shareLink.ts         # deflate-raw + Base64URL 分享链接编解码器
         ├── gitSource.ts         # GitHub / Gitea / Forgejo 仓库解析、树索引与增量拉取引擎
         └── localDirSource.ts    # File System Access API 本地文件夹扫描、读取与写回引擎

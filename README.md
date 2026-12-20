@@ -73,8 +73,9 @@ Try it online at **[https://resona.honkai.today/](https://resona.honkai.today/)*
 - **SHA Incremental Offline Cache**: Tracks Git blob SHAs in IndexedDB — already-cached scores open instantaneously offline with zero network calls, detects upstream changes (`Update available`), supports one-tap batch offline caching, and protects local edits from accidental overwrites.
 - **Privacy First**: Optional Personal Access Tokens (PAT) and OS directory handles are stored strictly in local browser storage and are never included in JSON backup exports.
 
-### 8. Local-First Library, Obsidian Workflow & Serverless Share Links
-- **Built-in Open Piano Scores**: Ships with 7 complete `alphaTex` scores in [`scores/`](./scores) (6 two-hand solo pieces + 1 two-piano Canon in D duet demo) plus one-click single-piano and two-piano templates ready to play and edit immediately.
+### 8. Multi-Format Score Import (MuseScore / MusicXML / Guitar Pro), Library & Serverless Share Links
+- **Zero-Dependency External Score Import (Practice-First)**: Directly imports **MuseScore 3/4 native projects (`.mscz` / `.mscx`)**, **MusicXML (`.mxl` / `.musicxml` / `.xml`)**, **Guitar Pro (`.gp` / `.gpx` / `.gp5` / `.gp4` / `.gp3`)**, and **Capella (`.cap` / `.capx`)** 100% offline in the browser (plus raw MusicXML / `.mscx` paste). Features a preview dialog with **per-track selection & 15 melodic channel budget warnings**, **automatic repeat/volta/D.C./D.S. linear unrolling** (keeping Wait Mode & accompaniment strictly aligned); native MuseScore parsing preserves exact `<tpc>` enharmonic spelling, hybrid sustain pedals, cross-staff (`<staffMove>`) relocation, merged linked guitar TAB, and 23 GM drum articulations.
+- **Built-in Solo Piano Scores + Official Git Collection**: Ships with 6 complete two-hand solo piano `alphaTex` scores in [`scores/`](./scores) and comes pre-seeded with the official public-domain Git collection ([`qrzbing/resona-collections`](https://github.com/qrzbing/resona-collections), including the two-piano Canon in D duet and more ensemble/public-domain pieces with lazy sync & offline caching), plus one-click Single Piano, Two-Piano Duet, and Band templates.
 - **IndexedDB Storage + Backup**: Full score library with favorites, per-score fingering/study notes, and one-click JSON backup & restore (merge or overwrite).
 - **Obsidian Tab Flow Compatible**: Import/export standalone `.atex` files (embeddable via `![[score.atex]]`) and `.md` files (losslessly preserves surrounding Markdown notes above ` ```alphatex ` blocks; batch-imports multiple `alphatex` blocks from a single Markdown document).
 - **Serverless Compressed Share Links**: Encodes scores (and optional notes) into self-contained URL hashes (`#s=1.<deflate-raw+base64url>` or `#p=<presetId>`) — zero backend database required. Supports copying raw URLs, Markdown links, Web Share API, and instant preview with one-tap save.
@@ -196,7 +197,7 @@ resona/
     │   ├── TextPane.tsx         # CodeMirror 6 alphaTex editor with syntax & live diagnostics
     │   ├── PianoKeyboard.tsx    # Multi-touch + desktop polyphonic keyboard with Wait Mode feedback
     │   ├── PracticeBar.tsx      # Compact 7-button practice bar + Tempo/Loop & Hands/Wait popovers
-    │   ├── LibraryDrawer.tsx    # Local score library, .md/.atex import/export, JSON backup
+    │   ├── LibraryDrawer.tsx    # Score library, .mscz/.mxl/.gp/.md/.atex import/export, Git/local sources & backup
     │   ├── MidiDrawer.tsx       # Web MIDI I/O device selector, Roland Ch 4 preset, sustain & panic
     │   ├── SoundFontDrawer.tsx  # Curated catalog download & local .sf2/.sf3 importer
     │   ├── NotesDrawer.tsx      # Per-score Markdown notes & fingering editor
@@ -218,6 +219,9 @@ resona/
         ├── soundfontCompat.ts   # SF2/SF3 validator, TinySoundFont normalizer & mirror downloader
         ├── musicTheory.ts       # Key signatures, Movable/Fixed-Do solfege, Jianpu, pitch helpers
         ├── markdownCodec.ts     # .md / .atex parser & Obsidian-compatible lossless exporter
+        ├── scoreImport.ts       # Unified MusicXML / Guitar Pro / Capella / MuseScore import & repeat unrolling
+        ├── zipReader.ts         # Zero-dependency ZIP Central Directory reader + DecompressionStream inflate
+        ├── mscz/                # Native MuseScore 3/4 (.mscz/.mscx) parser, cross-staff/pedal/TAB/drums & emitter
         ├── shareLink.ts         # deflate-raw + Base64URL hash encoder/decoder
         ├── gitSource.ts         # GitHub & Gitea/Forgejo URL parser, tree indexer & raw fetcher
         └── localDirSource.ts    # File System Access API local folder scanner, reader & write-back

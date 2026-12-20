@@ -2,8 +2,17 @@ import * as alphaTab from '@coderline/alphatab';
 import type { InstrumentFamily } from '../types';
 import { classifyInstrumentFamily, parseAlphaTexWithSync } from './alphatexSync';
 import type { ParsedImportCandidate } from './markdownCodec';
+import {
+  emitMsczToAlphaTex,
+  looksLikeMuseScoreXmlText,
+  parseMsczBytes,
+  type MsczScoreIR,
+} from './mscz';
+import { listZipEntries } from './zipReader';
 
-export type ExternalScoreFormat = 'musicxml' | 'guitarpro' | 'capella';
+export { looksLikeMuseScoreXmlText };
+
+export type ExternalScoreFormat = 'musicxml' | 'guitarpro' | 'capella' | 'musescore';
 
 export interface ExternalTrackSummary {
   index: number;
@@ -29,8 +38,10 @@ export interface InspectedExternalScore {
   hasRepeats: boolean;
   hasPedals: boolean;
   hasGraceNotes: boolean;
+  hasCrossStaff?: boolean;
   recommendedTrackIndices: number[];
-  score: alphaTab.model.Score;
+  score?: alphaTab.model.Score;
+  msczIr?: MsczScoreIR;
 }
 
 export interface ExternalConvertOptions {
@@ -54,6 +65,8 @@ export interface ExternalConvertResult {
 }
 
 export const EXTERNAL_SCORE_EXTENSIONS = [
+  '.mscz',
+  '.mscx',
   '.mxl',
   '.musicxml',
   '.xml',
@@ -390,14 +403,73 @@ function computeRecommendedTrackIndices(tracks: ExternalTrackSummary[]): number[
   return selected;
 }
 
+function looksLikeMuseScoreBytes(bytes: Uint8Array, fileName: string): boolean {
+  if (isMuseScoreProjectFileName(fileName)) return true;
+  if (isZipHeader(bytes)) {
+    try {
+      return listZipEntries(bytes).some((e) => e.name.toLowerCase().endsWith('.mscx'));
+    } catch {
+      return bytesContainAscii(bytes, '.mscx', 65536);
+    }
+  }
+  const headText = new TextDecoder('utf-8', { fatal: false }).decode(
+    bytes.subarray(0, Math.min(bytes.length, 8192)),
+  );
+  return looksLikeMuseScoreXmlText(headText);
+}
+
+/**
+ * Unified async score inspector supporting both native MuseScore (`.mscz`/`.mscx`)
+ * and alphaTab formats (MusicXML `.mxl`/`.musicxml`/`.xml`, Guitar Pro, Capella).
+ */
+export async function inspectExternalScoreBytesAsync(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<InspectedExternalScore> {
+  if (!bytes || bytes.length === 0) {
+    throw new Error('文件内容为空，无法解析曲谱。');
+  }
+  if (looksLikeMuseScoreBytes(bytes, fileName)) {
+    const ir = await parseMsczBytes(bytes, fileName);
+    const tracks: ExternalTrackSummary[] = ir.parts.map((p) => ({
+      index: p.index,
+      name: p.name,
+      shortName: p.shortName,
+      staffCount: p.staves.length,
+      isTwoHandPiano: p.isTwoHandPiano,
+      isPercussion: p.isPercussion,
+      instrumentFamily: p.instrumentFamily,
+      program: p.program,
+      noteCount: p.noteCount,
+      estimatedChannels: p.estimatedChannels,
+    }));
+    const recommendedTrackIndices = computeRecommendedTrackIndices(tracks);
+    const ver = ir.mscxVersion ? ` ${ir.mscxVersion}` : '';
+    return {
+      format: 'musescore',
+      formatLabel: `MuseScore${ver}`,
+      fileName,
+      title: ir.title || stripExternalExtension(fileName) || '未命名曲谱',
+      artist: ir.artist,
+      barCount: ir.masterBars.length,
+      tracks,
+      hasRepeats: ir.hasRepeats,
+      hasPedals: ir.hasPedals,
+      hasGraceNotes: ir.hasGraceNotes,
+      hasCrossStaff: ir.hasCrossStaff,
+      recommendedTrackIndices,
+      msczIr: ir,
+    };
+  }
+  return inspectExternalScoreBytes(bytes, fileName);
+}
+
 export function inspectExternalScoreBytes(
   bytes: Uint8Array,
   fileName: string,
 ): InspectedExternalScore {
   if (isMuseScoreProjectFileName(fileName)) {
-    throw new Error(
-      '暂不支持直接导入 MuseScore 工程文件（.mscz / .mscx），请在 MuseScore 中导出为 MusicXML（.mxl 或 .musicxml）后再导入。',
-    );
+    throw new Error('MuseScore 工程文件（.mscz / .mscx）需要异步解压，请使用 inspectExternalScoreBytesAsync。');
   }
   if (!bytes || bytes.length === 0) {
     throw new Error('文件内容为空，无法解析曲谱。');
@@ -407,9 +479,7 @@ export function inspectExternalScoreBytes(
   const isGpBin = isGuitarProBinary(bytes);
 
   if (isZip && bytesContainAscii(bytes, '.mscx', 4096)) {
-    throw new Error(
-      '检测到 MuseScore 工程压缩包，请在 MuseScore 中导出为 MusicXML（.mxl 或 .musicxml）后再导入。',
-    );
+    throw new Error('检测到 MuseScore 工程压缩包，请使用 inspectExternalScoreBytesAsync 异步解析。');
   }
 
   if (!isZip && !isGpBin) {
@@ -417,9 +487,7 @@ export function inspectExternalScoreBytes(
       bytes.subarray(0, Math.min(bytes.length, 8192)),
     );
     if (/<\s*museScore\b/i.test(headText)) {
-      throw new Error(
-        '检测到 MuseScore 工程文件（.mscx），请在 MuseScore 中导出为 MusicXML（.mxl 或 .musicxml）后再导入。',
-      );
+      throw new Error('检测到 MuseScore 工程文件（.mscx），请使用 inspectExternalScoreBytesAsync 解析。');
     }
     const looksXml = looksLikeMusicXmlText(headText) || /<\s*score\b/i.test(headText);
     if (!looksXml) {
@@ -1483,6 +1551,42 @@ export function convertExternalScoreToCandidate(
 
   const shouldUnroll = options?.unrollRepeats ?? inspected.hasRepeats;
   const respellByKeySignature = options?.respellByKeySignature ?? true;
+
+  if (inspected.format === 'musescore' && inspected.msczIr) {
+    const emitted = emitMsczToAlphaTex(inspected.msczIr, {
+      selectedTrackIndices,
+      unrollRepeats: shouldUnroll,
+    });
+    const alphaTex = emitted.alphaTex.trimEnd();
+    const parsed = parseAlphaTexWithSync(alphaTex);
+    const diagnosticErrorCount = parsed.diagnostics.filter((d) => d.severity === 'error').length;
+    const warnings = [...emitted.warnings];
+    if (diagnosticErrorCount > 0) {
+      warnings.push(`转换后的 alphaTex 检测到 ${diagnosticErrorCount} 处诊断错误，可在编辑器中检查微调`);
+    }
+    return {
+      candidate: {
+        title: inspected.msczIr.title || inspected.title,
+        alphaTex,
+        notesMarkdown: '',
+        sourceFileName: inspected.fileName,
+      },
+      warnings,
+      stats: {
+        trackCount: parsed.score?.tracks.length ?? emitted.stats.trackCount,
+        barCount: parsed.score?.masterBars.length ?? emitted.stats.barCount,
+        originalBarCount: emitted.stats.originalBarCount,
+        unrolledRepeats: emitted.stats.unrolledRepeats,
+        noteCount: parsed.syncIndex?.notesByOffset.length ?? emitted.stats.noteCount,
+        pedalCount: parsed.score ? countScorePedals(parsed.score) : emitted.stats.pedalCount,
+        diagnosticErrorCount,
+      },
+    };
+  }
+
+  if (!inspected.score) {
+    throw new Error('缺少已解析的曲谱数据，无法转换。');
+  }
 
   // Deep-clone score via official JSON serialization so `inspected.score` stays immutable
   const raw = JSON.parse(alphaTab.model.JsonConverter.scoreToJson(inspected.score)) as JsonRecord;

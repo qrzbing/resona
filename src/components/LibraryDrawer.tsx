@@ -50,9 +50,9 @@ import { getInstrumentFamilyLabel } from '../engine/alphatexSync';
 import {
   EXTERNAL_SCORE_EXTENSIONS,
   convertExternalScoreToCandidate,
-  inspectExternalScoreBytes,
+  inspectExternalScoreBytesAsync,
   isExternalScoreFileName,
-  isMuseScoreProjectFileName,
+  looksLikeMuseScoreXmlText,
   looksLikeMusicXmlText,
   type InspectedExternalScore,
 } from '../engine/scoreImport';
@@ -169,8 +169,6 @@ const SCORE_FILE_ACCEPT = [
   '.txt',
   '.json',
   ...EXTERNAL_SCORE_EXTENSIONS,
-  '.mscz',
-  '.mscx',
   'text/plain',
   'text/markdown',
   'application/json',
@@ -239,6 +237,7 @@ export function LibraryDrawer({
   const [extSelectedTracks, setExtSelectedTracks] = useState<Set<number>>(new Set());
   const [extUnrollRepeats, setExtUnrollRepeats] = useState(true);
   const [extRespellByKey, setExtRespellByKey] = useState(true);
+  const [inspectingExternal, setInspectingExternal] = useState(false);
   const [pendingBackup, setPendingBackup] = useState<BackupPayload | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -792,18 +791,15 @@ export function LibraryDrawer({
   const handleScoreFilePick = async (file: File) => {
     clearFeedback();
     try {
-      if (isMuseScoreProjectFileName(file.name)) {
-        setPendingExternal(null);
-        setCandidates(null);
-        setErrorMsg(
-          `无法直接导入 MuseScore 工程文件（${file.name}）。请在 MuseScore 中打开后选择「文件 → 导出 → MusicXML（.mxl）」，再导入导出的 .mxl 文件。`,
-        );
-        return;
-      }
       if (isExternalScoreFileName(file.name)) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const inspected = inspectExternalScoreBytes(bytes, file.name);
-        openExternalPreview(inspected);
+        setInspectingExternal(true);
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const inspected = await inspectExternalScoreBytesAsync(bytes, file.name);
+          openExternalPreview(inspected);
+        } finally {
+          setInspectingExternal(false);
+        }
         return;
       }
       setPendingExternal(null);
@@ -2191,13 +2187,14 @@ export function LibraryDrawer({
 
               <div className="info-card">
                 <p>
-                  支持导入 <strong>.atex</strong> / <strong>.md</strong>（自动提取{' '}
-                  <code>```alphatex</code> 并保留笔记），以及{' '}
-                  <strong>MusicXML（.mxl / .musicxml）</strong>与{' '}
-                  <strong>Guitar Pro（.gp / .gpx / .gp5）</strong>等外部曲谱。
+                  支持直接导入 <strong>MuseScore 工程（.mscz / .mscx）</strong>、{' '}
+                  <strong>MusicXML（.mxl / .musicxml）</strong>、{' '}
+                  <strong>Guitar Pro（.gp / .gpx / .gp5）</strong>，以及{' '}
+                  <strong>.atex</strong> / <strong>.md</strong>（自动提取{' '}
+                  <code>```alphatex</code> 并保留笔记）。
                 </p>
                 <p className="info-tip">
-                  MuseScore 曲谱请先导出：<code>MuseScore → 文件 → 导出 → MusicXML</code>；Obsidian
+                  MuseScore 3/4 工程纯前端离线解析，保留精确等音拼写、延音踏板、跨谱表、吉他六线谱与鼓组；Obsidian
                   共享推荐导出 <code>.atex</code> 后用 <code>![[曲名.atex]]</code> 复用。
                 </p>
               </div>
@@ -2217,10 +2214,15 @@ export function LibraryDrawer({
               <button
                 type="button"
                 className="primary-btn-full"
+                disabled={inspectingExternal}
                 onClick={() => scoreFileInputRef.current?.click()}
               >
-                <Upload size={16} />
-                <span>选择本地曲谱（.atex / .md / MusicXML / GP）</span>
+                {inspectingExternal ? <Loader2 size={16} className="sf-spin" /> : <Upload size={16} />}
+                <span>
+                  {inspectingExternal
+                    ? '正在解析曲谱文件…'
+                    : '选择本地曲谱（.mscz / .atex / .md / MusicXML / GP）'}
+                </span>
               </button>
 
               {pendingExternal && (() => {
@@ -2243,6 +2245,9 @@ export function LibraryDrawer({
                         </strong>
                         {pendingExternal.hasPedals && (
                           <span className="tag-pill is-cached">含踏板</span>
+                        )}
+                        {pendingExternal.hasCrossStaff && (
+                          <span className="tag-pill is-modified">跨谱表</span>
                         )}
                       </div>
                       <div className="ext-import-meta">
@@ -2325,26 +2330,30 @@ export function LibraryDrawer({
                       </div>
                     )}
 
-                    <div className="ext-options">
-                      {pendingExternal.hasRepeats && (
-                        <label className="git-checkbox-row">
-                          <input
-                            type="checkbox"
-                            checked={extUnrollRepeats}
-                            onChange={(e) => setExtUnrollRepeats(e.target.checked)}
-                          />
-                          <span>展开反复记号与跳房子为线性小节（推荐，保证等待模式不错拍）</span>
-                        </label>
-                      )}
-                      <label className="git-checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={extRespellByKey}
-                          onChange={(e) => setExtRespellByKey(e.target.checked)}
-                        />
-                        <span>按调号整理钢琴等音拼写（如 D 大调写 C# 而非 Db）</span>
-                      </label>
-                    </div>
+                    {(pendingExternal.hasRepeats || pendingExternal.format !== 'musescore') && (
+                      <div className="ext-options">
+                        {pendingExternal.hasRepeats && (
+                          <label className="git-checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={extUnrollRepeats}
+                              onChange={(e) => setExtUnrollRepeats(e.target.checked)}
+                            />
+                            <span>展开反复记号与跳房子为线性小节（推荐，保证等待模式不错拍）</span>
+                          </label>
+                        )}
+                        {pendingExternal.format !== 'musescore' && (
+                          <label className="git-checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={extRespellByKey}
+                              onChange={(e) => setExtRespellByKey(e.target.checked)}
+                            />
+                            <span>按调号整理钢琴等音拼写（如 D 大调写 C# 而非 Db）</span>
+                          </label>
+                        )}
+                      </div>
+                    )}
 
                     <div className="library-actions-row">
                       <button
@@ -2418,7 +2427,7 @@ export function LibraryDrawer({
 
               <div className="paste-section">
                 <label className="field-label" htmlFor="paste-import-area">
-                  或直接粘贴 alphaTex / Markdown / MusicXML / 分享链接：
+                  或直接粘贴 alphaTex / Markdown / MusicXML / .mscx / 分享链接：
                 </label>
                 <textarea
                   id="paste-import-area"
@@ -2426,26 +2435,36 @@ export function LibraryDrawer({
                   rows={6}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="粘贴 alphaTex 代码、含 ```alphatex 围栏的 Markdown、MusicXML 原文，或 Resona 分享链接..."
+                  placeholder="粘贴 alphaTex 代码、含 ```alphatex 围栏的 Markdown、MusicXML / .mscx 原文，或 Resona 分享链接..."
                 />
                 <button
                   type="button"
                   className="primary-btn-sm"
-                  disabled={!pasteText.trim() || openingShareLink}
+                  disabled={!pasteText.trim() || openingShareLink || inspectingExternal}
                   onClick={() => {
                     clearFeedback();
                     if (extractShareToken(pasteText)) {
                       void handleOpenPastedShareLink(pasteText);
                       return;
                     }
-                    if (looksLikeMusicXmlText(pasteText)) {
-                      try {
-                        const bytes = new TextEncoder().encode(pasteText);
-                        const inspected = inspectExternalScoreBytes(bytes, 'pasted.musicxml');
-                        openExternalPreview(inspected);
-                      } catch (err) {
-                        setErrorMsg(err instanceof Error ? err.message : '解析 MusicXML 失败');
-                      }
+                    if (looksLikeMuseScoreXmlText(pasteText) || looksLikeMusicXmlText(pasteText)) {
+                      const isMscx = looksLikeMuseScoreXmlText(pasteText);
+                      setInspectingExternal(true);
+                      void inspectExternalScoreBytesAsync(
+                        new TextEncoder().encode(pasteText),
+                        isMscx ? 'pasted.mscx' : 'pasted.musicxml',
+                      )
+                        .then((inspected) => {
+                          openExternalPreview(inspected);
+                        })
+                        .catch((err) => {
+                          setErrorMsg(
+                            err instanceof Error
+                              ? err.message
+                              : `解析 ${isMscx ? 'MuseScore XML' : 'MusicXML'} 失败`,
+                          );
+                        })
+                        .finally(() => setInspectingExternal(false));
                       return;
                     }
                     setPendingExternal(null);
