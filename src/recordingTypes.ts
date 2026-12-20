@@ -260,7 +260,7 @@ export interface TakeAnalysisResult {
   quickSummary: TakeQuickSummary;
 }
 
-export type RecorderPhase = 'idle' | 'count-in' | 'recording';
+export type RecorderPhase = 'idle' | 'armed' | 'count-in' | 'recording';
 
 export interface RecorderLiveSnapshot {
   active: boolean;

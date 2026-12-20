@@ -1222,13 +1222,13 @@ export function App() {
           showRecordingToast('saved', `已保存 Take #${enrichedTake.takeNumber}${scoreStr}`, 2800);
         }
       },
-      onSessionEnded: (completedCount) => {
+      onSessionEnded: (completedCount, wasCancelledBeforeStart) => {
         const suppress = suppressAutoOpenDrawerRef.current;
         suppressAutoOpenDrawerRef.current = false;
         if (suppress) return;
         if (completedCount > 0) {
           setRecordingDrawerOpen(true);
-        } else {
+        } else if (!wasCancelledBeforeStart) {
           showRecordingToast('warn', '未检测到按键输入，未保存空录音', 3000);
         }
       },
@@ -4704,32 +4704,63 @@ export function App() {
             <span className="rec-live-tag">
               <span className="rec-live-dot" aria-hidden="true" />
               <span>
-                {recorderState.phase === 'count-in'
-                  ? `预备拍 ${recorderState.countInBeat ?? 1}/${recordingCountInBeats}`
-                  : `录制中 · Take #${recorderState.currentTakeNumber}`}
+                {recorderState.phase === 'armed'
+                  ? '等待首键'
+                  : recorderState.phase === 'count-in'
+                    ? `预备拍 ${recorderState.countInBeat ?? 1}/${recordingCountInBeats}`
+                    : `录制中 · Take #${recorderState.currentTakeNumber}`}
               </span>
             </span>
             <span className="rec-live-chip">{formatRecordingScope(recorderState.loopRange)}</span>
             <span className="rec-live-chip">{recordingTargetBadge}</span>
             <span className="rec-live-chip">{Math.round(recorderState.tempoRate * 100)}%</span>
             <span className="rec-live-stat">
-              {formatRecordingElapsedMs(recorderState.elapsedMs)} · 已录{' '}
-              {recorderState.capturedNoteCount} 音
-              {recorderState.completedTakesInSession > 0
-                ? ` · 已存 ${recorderState.completedTakesInSession} 遍`
-                : ''}
+              {recorderState.phase === 'armed' ? (
+                '请按下第一个琴键自动开始录制'
+              ) : (
+                <>
+                  {formatRecordingElapsedMs(recorderState.elapsedMs)} · 已录{' '}
+                  {recorderState.capturedNoteCount} 音
+                  {recorderState.completedTakesInSession > 0
+                    ? ` · 已存 ${recorderState.completedTakesInSession} 遍`
+                    : ''}
+                </>
+              )}
             </span>
           </div>
           <div className="rec-live-actions">
-            <button
-              type="button"
-              className="rec-live-stop-btn"
-              onClick={() => stopActiveRecording(true, true)}
-              title="停止内录并查看复盘"
-            >
-              <Square size={11} fill="currentColor" />
-              <span>停止并复盘</span>
-            </button>
+            {recorderState.phase === 'armed' ? (
+              <>
+                <button
+                  type="button"
+                  className="rec-live-start-btn"
+                  onClick={() => recorderCtrlRef.current?.startNow()}
+                  title="不等首键，立即开始滚拍录制"
+                >
+                  <Play size={11} fill="currentColor" />
+                  <span>直接开始</span>
+                </button>
+                <button
+                  type="button"
+                  className="rec-live-cancel-btn"
+                  onClick={() => stopActiveRecording(false, false)}
+                  title="取消内录待命"
+                >
+                  <X size={12} />
+                  <span>取消</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="rec-live-stop-btn"
+                onClick={() => stopActiveRecording(true, true)}
+                title="停止内录并查看复盘"
+              >
+                <Square size={11} fill="currentColor" />
+                <span>停止并复盘</span>
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -600,7 +600,11 @@ export function PracticeBar({
           <button
             type="button"
             className={`rec-btn ${isRecording ? 'is-recording' : ''} ${
-              recordingPhase === 'count-in' ? 'is-count-in' : ''
+              recordingPhase === 'count-in'
+                ? 'is-count-in'
+                : recordingPhase === 'armed'
+                  ? 'is-armed'
+                  : ''
             }`}
             onClick={() => {
               setPopover('none');
@@ -608,15 +612,23 @@ export function PracticeBar({
             }}
             disabled={!isReady && !isRecording}
             aria-pressed={isRecording}
-            aria-label={isRecording ? '停止内录' : '内录练习'}
+            aria-label={
+              isRecording
+                ? recordingPhase === 'armed'
+                  ? '取消等待首键内录'
+                  : '停止内录'
+                : '内录练习'
+            }
             title={
               isRecording
-                ? recordingPhase === 'count-in'
-                  ? '预备拍中 · 点击停止内录'
-                  : '正在内录 · 点击停止并查看复盘'
+                ? recordingPhase === 'armed'
+                  ? '待命：按下第一个琴键自动开始录制（点击取消）'
+                  : recordingPhase === 'count-in'
+                    ? '预备拍中 · 点击停止内录'
+                    : '正在内录 · 点击停止并查看复盘'
                 : loopRange
-                  ? `内录 A-B 循环（M${loopRange.startBar + 1}–M${loopRange.endBar + 1}，每遍自动存档）`
-                  : '内录全曲练习（记录按键力度与踏板，支持 A-B 循环自动分遍）'
+                  ? `内录 A-B 循环（M${loopRange.startBar + 1}–M${loopRange.endBar + 1}，等待首键自动开始）`
+                  : '内录全曲练习（等待按第一个琴键自动开始，支持 A-B 循环自动分遍）'
             }
           >
             {isRecording ? (

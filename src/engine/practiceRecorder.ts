@@ -39,7 +39,7 @@ export interface PracticeRecorderCallbacks {
   onMetronomeClick: (beatIndex: number, isCountIn: boolean) => void;
   onReleaseAccompaniment: () => void;
   onTakeCompleted: (take: PracticeTake) => void;
-  onSessionEnded?: (completedCount: number) => void;
+  onSessionEnded?: (completedCount: number, wasCancelledBeforeStart?: boolean) => void;
 }
 
 export interface RawMidiRecorderInput {
@@ -453,6 +453,8 @@ export class PracticeRecorderController {
   private rangeStartTick = 0;
   private rangeEndTick = 1;
   private rangeDurationMs = 1000;
+  private armedAnchorTick = 0;
+  private armedAnchorMs = 0;
   private takeStartMs = 0;
   private currentTick = 0;
   private lastEmittedBarIndex: number | null = null;
@@ -633,6 +635,8 @@ export class PracticeRecorderController {
     this.accompanimentUsedInTake = this.accompanimentChannelSet.size > 0;
 
     this.resetTakeBuffersAndPointers();
+    this.armedAnchorTick = this.rangeStartTick;
+    this.armedAnchorMs = 0;
     this.currentTick = this.rangeStartTick;
     this.lastEmittedBarIndex = this.findBarIndexForTick(this.rangeStartTick);
     this.lastProgressEmitMs = 0;
@@ -640,16 +644,31 @@ export class PracticeRecorderController {
     this.fullPieceTailReached = false;
     this.active = true;
 
-    this.emitStepForTick(this.rangeStartTick);
-    this.callbacks.onProgress(this.rangeStartTick, this.scoreEndTick);
-
     if (this.config.countInEnabled) {
+      this.emitStepForTick(this.rangeStartTick);
+      this.callbacks.onProgress(this.rangeStartTick, this.scoreEndTick);
       this.beginCountIn(clock);
+      this.startLoop();
     } else {
-      const now = performance.now();
-      this.beginRecordingPhase(now, false);
+      this.beginArmedPhase(clock);
     }
 
+    this.emitState();
+    return true;
+  }
+
+  /**
+   * Immediately transitions an armed recorder into active recording from `rangeStartTick`
+   * (useful when the user wants to hear a leading accompaniment intro before playing).
+   */
+  startNow(): boolean {
+    if (!this.active || this.phase !== 'armed' || !this.takeClock) return false;
+    this.resetTakeBuffersAndPointers();
+    this.armedAnchorTick = this.rangeStartTick;
+    this.armedAnchorMs = 0;
+    this.emitStepForTick(this.rangeStartTick);
+    this.callbacks.onProgress(this.rangeStartTick, this.scoreEndTick);
+    this.beginRecordingPhase(performance.now(), false, this.rangeStartTick);
     this.startLoop();
     this.emitState();
     return true;
@@ -664,6 +683,7 @@ export class PracticeRecorderController {
       return;
     }
 
+    const wasArmedOnly = this.phase === 'armed' && this.completedTakesInSession === 0;
     let completedCount = this.completedTakesInSession;
     if (savePartial && this.phase === 'recording' && this.capturedNoteOnCount > 0 && this.takeClock) {
       const now = performance.now();
@@ -679,7 +699,7 @@ export class PracticeRecorderController {
     this.resetToIdle();
     this.callbacks.onReleaseAccompaniment();
     this.emitState();
-    this.callbacks.onSessionEnded?.(completedCount);
+    this.callbacks.onSessionEnded?.(completedCount, wasArmedOnly);
   }
 
   handleRawMidiInput(ev: RawMidiRecorderInput): void {
@@ -709,6 +729,15 @@ export class PracticeRecorderController {
     }
 
     if (!this.active) return;
+
+    if (this.phase === 'armed') {
+      // Wait calmly until the pianist strikes their first key (sustain/CC changes are tracked in lastCc64ByChannel)
+      if (type !== 'noteOn') return;
+      const anchoredStartMs = ts - this.armedAnchorMs;
+      this.beginRecordingPhase(anchoredStartMs, false, this.armedAnchorTick);
+      this.startLoop();
+      // Fall through immediately to capture this very first key with exact hardware timestamp!
+    }
 
     if (this.phase === 'count-in') {
       const relMs = ts - this.plannedTakeStartMs;
@@ -788,6 +817,8 @@ export class PracticeRecorderController {
     this.phase = 'idle';
     this.countInBeat = null;
     this.currentTick = 0;
+    this.armedAnchorTick = 0;
+    this.armedAnchorMs = 0;
     this.lastEmittedBarIndex = null;
     this.fullPieceTailReached = false;
     this.takeClock = null;
@@ -826,10 +857,47 @@ export class PracticeRecorderController {
     if (this.nextMetroIdx === -1) this.nextMetroIdx = this.metronomePoints.length;
   }
 
-  private seedInitialSustainState(): void {
+  private findFirstTargetNoteTick(): number {
+    if (!this.syncIndex) return this.rangeStartTick;
+    const targetTrack = this.config.targetTrackIndex;
+    const hand = this.config.handTarget;
+
+    for (const step of this.syncIndex.timeline) {
+      if (step.absoluteTick < this.rangeStartTick || step.absoluteTick >= this.rangeEndTick) continue;
+      for (const beat of step.beats) {
+        if (beat.trackIndex !== targetTrack) continue;
+        if (beat.isRest || beat.isGrace || beat.notes.length === 0) continue;
+        const staffOk =
+          hand === 'both'
+            ? beat.staffIndex === 0 || beat.staffIndex === 1
+            : hand === 'lh'
+              ? beat.staffIndex === 1
+              : beat.staffIndex === 0;
+        if (!staffOk) continue;
+        if (beat.notes.some((n) => !n.isTieDestination && Number.isFinite(n.midi))) {
+          return step.absoluteTick;
+        }
+      }
+    }
+    return this.rangeStartTick;
+  }
+
+  private beginArmedPhase(clock: RecordingClockContext): void {
+    this.phase = 'armed';
+    this.countInBeat = null;
+    this.armedAnchorTick = this.findFirstTargetNoteTick();
+    this.armedAnchorMs = Math.max(0, tickToRelativeMs(this.armedAnchorTick, clock));
+    this.currentTick = this.armedAnchorTick;
+    this.lastEmittedBarIndex = this.findBarIndexForTick(this.armedAnchorTick);
+
+    this.emitStepForTick(this.armedAnchorTick);
+    this.callbacks.onProgress(this.armedAnchorTick, this.scoreEndTick);
+  }
+
+  private seedInitialSustainState(anchorMs = 0): void {
     if (this.lastCc64ByChannel.size === 0) return;
-    const earliestT = this.currentEvents.reduce((min, ev) => Math.min(min, ev.t), 0);
-    const seedT = roundMs(Math.min(0, earliestT));
+    const earliestT = this.currentEvents.reduce((min, ev) => Math.min(min, ev.t), anchorMs);
+    const seedT = roundMs(Math.min(anchorMs, earliestT));
 
     for (const [ch, state] of this.lastCc64ByChannel.entries()) {
       if (state.value > 0 && !this.takeHasPreRollCc64Channels.has(ch)) {
@@ -861,19 +929,47 @@ export class PracticeRecorderController {
     this.callbacks.onMetronomeClick(0, true);
   }
 
-  private beginRecordingPhase(takeStartMs: number, fromCountIn: boolean): void {
+  private beginRecordingPhase(
+    takeStartMs: number,
+    fromCountIn: boolean,
+    anchorTick = this.rangeStartTick,
+  ): void {
     this.phase = 'recording';
     this.countInBeat = null;
     this.takeStartMs = takeStartMs;
-    this.currentTick = this.rangeStartTick;
+    this.currentTick = anchorTick;
     this.fullPieceTailReached = false;
-    this.seedInitialSustainState();
 
-    // Immediately trigger tick-0 accompaniment and metronome so Beat 1 hits cleanly
-    this.dispatchAccompanimentUpTo(this.rangeStartTick, true);
-    this.dispatchMetronomeUpTo(this.rangeStartTick, true);
+    // If starting at an anchored first-note tick past rangeStartTick, skip preceding intro pointers
+    if (anchorTick > this.rangeStartTick) {
+      while (
+        this.nextTimelineIdx < this.timelineSteps.length &&
+        this.timelineSteps[this.nextTimelineIdx].absoluteTick < anchorTick
+      ) {
+        this.nextTimelineIdx += 1;
+      }
+      while (
+        this.nextEventIdx < this.playableEvents.length &&
+        this.playableEvents[this.nextEventIdx].tick < anchorTick
+      ) {
+        this.nextEventIdx += 1;
+      }
+      while (
+        this.nextMetroIdx < this.metronomePoints.length &&
+        this.metronomePoints[this.nextMetroIdx].tick < anchorTick
+      ) {
+        this.nextMetroIdx += 1;
+      }
+    }
+
+    const anchorMs = this.takeClock ? Math.max(0, tickToRelativeMs(anchorTick, this.takeClock)) : 0;
+    this.seedInitialSustainState(anchorMs);
+
+    // Immediately trigger anchor-tick accompaniment and metronome so Beat 1 hits cleanly
+    this.dispatchAccompanimentUpTo(anchorTick, true);
+    this.dispatchMetronomeUpTo(anchorTick, true);
     if (!fromCountIn) {
-      this.advanceTimelineUpTo(this.rangeStartTick);
+      this.advanceTimelineUpTo(anchorTick);
     }
   }
 

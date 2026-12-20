@@ -4290,7 +4290,8 @@ button {
   animation: rec-btn-pulse 1.35s ease-in-out infinite;
 }
 
-.rec-btn.is-recording.is-count-in {
+.rec-btn.is-recording.is-count-in,
+.rec-btn.is-recording.is-armed {
   background: var(--lh-solid);
   border-color: var(--lh-solid);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--lh-solid) 32%, transparent);
@@ -5343,7 +5344,8 @@ button {
   min-height: 36px;
 }
 
-.rec-live-bar.is-count-in {
+.rec-live-bar.is-count-in,
+.rec-live-bar.is-armed {
   background: color-mix(in srgb, var(--lh-bg) 76%, var(--bg-surface));
   border-top-color: color-mix(in srgb, var(--lh-solid) 48%, var(--border-subtle));
 }
@@ -5377,7 +5379,8 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.rec-live-bar.is-count-in .rec-live-tag {
+.rec-live-bar.is-count-in .rec-live-tag,
+.rec-live-bar.is-armed .rec-live-tag {
   background: var(--lh-solid);
 }
 
@@ -5450,13 +5453,54 @@ button {
   filter: brightness(0.95);
 }
 
+.rec-live-start-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--lh-solid);
+  background: var(--lh-solid);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.rec-live-start-btn:hover {
+  filter: brightness(0.95);
+}
+
+.rec-live-cancel-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.rec-live-cancel-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
 @media (max-width: 520px) {
   .rec-live-bar {
     padding: 4px 7px;
     gap: 5px;
   }
 
-  .rec-live-stop-btn {
+  .rec-live-stop-btn,
+  .rec-live-start-btn,
+  .rec-live-cancel-btn {
     padding: 0 7px;
     font-size: 11px;
   }
