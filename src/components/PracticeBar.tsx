@@ -3,6 +3,7 @@ import {
   Code2,
   Gauge,
   Headphones,
+  History,
   Layers,
   Pause,
   Piano,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LoopRange, ScoreTrackInfo, TrackMixState, WaitHandMode } from '../types';
+import type { RecorderPhase } from '../recordingTypes';
 import { getInstrumentFamilyLabel } from '../engine/alphatexSync';
 import { getEffectiveTrackMix } from '../engine/handAudio';
 
@@ -58,6 +60,11 @@ interface PracticeBarProps {
   onLoopRangeChange: (range: LoopRange | null) => void;
   onToggleEditor: () => void;
   onToggleKeyboard: () => void;
+  isRecording?: boolean;
+  recordingPhase?: RecorderPhase;
+  recordingTakeCount?: number;
+  onToggleRecord?: () => void;
+  onOpenRecordings?: () => void;
 }
 
 const TEMPO_PRESETS = [0.5, 0.75, 0.9, 1.0, 1.15, 1.25];
@@ -106,6 +113,11 @@ export function PracticeBar({
   onLoopRangeChange,
   onToggleEditor,
   onToggleKeyboard,
+  isRecording = false,
+  recordingPhase = 'idle',
+  recordingTakeCount = 0,
+  onToggleRecord,
+  onOpenRecordings,
 }: PracticeBarProps) {
   const [popover, setPopover] = useState<'none' | 'tempo' | 'practice'>('none');
 
@@ -192,7 +204,7 @@ export function PracticeBar({
       {/* Slim playback progress hairline */}
       <div className="progress-track" aria-hidden="true">
         <div
-          className="progress-fill"
+          className={`progress-fill ${isRecording ? 'is-recording' : ''}`}
           style={{ width: `${Math.max(0, Math.min(100, progressRatio * 100))}%` }}
         />
       </div>
@@ -538,10 +550,30 @@ export function PracticeBar({
                 : '多声部合奏练习：将你要弹的钢琴静音、保留另一台发声，等待模式会自动播放其他声部伴奏并在你的每个落键处停驻等待。'
               : '双手模式下需弹齐该拍左右手音符后推进（可微错开落键）；左手橙、右手蓝，弹对变绿、弹错对应声部标红。'}
           </p>
+
+          {onOpenRecordings && (
+            <>
+              <div className="popover-divider" />
+              <button
+                type="button"
+                className="rec-popover-open-btn"
+                onClick={() => {
+                  setPopover('none');
+                  onOpenRecordings();
+                }}
+              >
+                <History size={14} />
+                <span>查看内录复盘记录</span>
+                {recordingTakeCount > 0 && (
+                  <span className="rec-popover-count">{recordingTakeCount} 遍</span>
+                )}
+              </button>
+            </>
+          )}
         </div>
       )}
 
-      {/* Main spacious practice bar (7 comfortable touch targets) */}
+      {/* Main practice bar */}
       <footer className="practice-bar">
         <div className="practice-group practice-transport">
           <button
@@ -563,6 +595,32 @@ export function PracticeBar({
             aria-label={isPlaying ? '暂停' : '播放'}
           >
             {isPlaying ? <Pause size={19} /> : <Play size={19} />}
+          </button>
+
+          <button
+            type="button"
+            className={`rec-btn ${isRecording ? 'is-recording' : ''} ${
+              recordingPhase === 'count-in' ? 'is-count-in' : ''
+            }`}
+            onClick={() => onToggleRecord?.()}
+            disabled={!isReady && !isRecording}
+            aria-pressed={isRecording}
+            aria-label={isRecording ? '停止内录' : '内录练习'}
+            title={
+              isRecording
+                ? recordingPhase === 'count-in'
+                  ? '预备拍中 · 点击停止内录'
+                  : '正在内录 · 点击停止并查看复盘'
+                : loopRange
+                  ? `内录 A-B 循环（M${loopRange.startBar + 1}–M${loopRange.endBar + 1}，每遍自动存档）`
+                  : '内录全曲练习（记录按键力度与踏板，支持 A-B 循环自动分遍）'
+            }
+          >
+            {isRecording ? (
+              <span className="rec-stop-sq" aria-hidden="true" />
+            ) : (
+              <span className="rec-dot" aria-hidden="true" />
+            )}
           </button>
 
           <button
@@ -629,6 +687,29 @@ export function PracticeBar({
               <Volume2 size={14} />
             )}
             <span>{practicePillLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`ctrl-btn rec-history-btn ${recordingTakeCount > 0 ? 'has-takes' : ''}`}
+            onClick={() => onOpenRecordings?.()}
+            title={
+              recordingTakeCount > 0
+                ? `查看内录复盘记录（共 ${recordingTakeCount} 遍）`
+                : '打开内录复盘记录'
+            }
+            aria-label={
+              recordingTakeCount > 0
+                ? `内录复盘记录（${recordingTakeCount} 遍）`
+                : '内录复盘记录'
+            }
+          >
+            <History size={17} />
+            {recordingTakeCount > 0 && (
+              <span className="rec-badge" aria-hidden="true">
+                {recordingTakeCount > 99 ? '99+' : recordingTakeCount}
+              </span>
+            )}
           </button>
 
           <button
